@@ -83,13 +83,16 @@ enum
 {
    OPC_IDIOMA,
    OPC_REGION,
+   OPC_AB,
+   OPC_XY,
+   OPC_TACTIL,
    OPC_ACTUALIZAR,
    OPC_CERRAR,
    NUM_OPCIONES
 };
-#define OPC_Y    236.0f // primera fila del panel de opciones
-#define OPC_PASO 64.0f
-#define OPC_ALTO 56.0f
+#define OPC_Y    176.0f // primera fila del panel de opciones
+#define OPC_PASO 52.0f
+#define OPC_ALTO 46.0f
 
 typedef struct
 {
@@ -121,6 +124,7 @@ typedef struct
    // partida
    uint64_t jugandoDesde;
    uint64_t salirDesde; // desde cuando se mantienen - y + (0 = no)
+   uint64_t guiaHasta;  // el boton Guia de Xbox se mantiene pulsado hasta aqui (toque en la pantalla)
    int verEstad;        // tocar la pantalla del GamePad: numeros de la conexion encima del video
 } Ui;
 
@@ -777,10 +781,10 @@ static void pantalla_teclado(void)
 static void pantalla_opciones(void)
 {
    gpu_rect(0, 91, GPU_ANCHO, 573, 0x000000, 0.6f);
-   gpu_rect(290, 150, 700, 430, PANEL, 1.0f);
-   gpu_rect(290, 150, 700, 4, VERDE, 1.0f);
-   texto(320, 172, 34, BLANCO, T("Opciones"));
-   texto_derecha(966, 184, 22, GRIS, "GreenU " VERSION);
+   gpu_rect(290, 100, 700, 560, PANEL, 1.0f);
+   gpu_rect(290, 100, 700, 4, VERDE, 1.0f);
+   texto(320, 112, 34, BLANCO, T("Opciones"));
+   texto_derecha(966, 124, 22, GRIS, "GreenU " VERSION);
    for (int i = 0; i < NUM_OPCIONES; i++) {
       float y = OPC_Y + (float)i * OPC_PASO;
       int elegida = i == sUi.opcion;
@@ -791,25 +795,40 @@ static void pantalla_opciones(void)
       uint32_t color = elegida ? BLANCO : CLARO;
       switch (i) {
       case OPC_IDIOMA: {
-         texto(336, y + 12, 26, color, T("Idioma"));
+         texto(336, y + 9, 26, color, T("Idioma"));
          char l[64];
          snprintf(l, sizeof(l), "<   %s   >", idioma_nombre(idioma_actual()));
-         texto_derecha(950, y + 12, 26, elegida ? VERDE : GRIS, l);
+         texto_derecha(950, y + 9, 26, elegida ? VERDE : GRIS, l);
          break;
       }
       case OPC_REGION: {
-         texto(336, y + 12, 26, color, T("Región"));
+         texto(336, y + 9, 26, color, T("Región"));
          char l[80];
          snprintf(l, sizeof(l), "<   %s   >", T(red_region_nombre(red_region())));
          int otra = red_region() != RED_REGION_AUTOMATICA;
-         texto_derecha(950, y + 12, 26, otra ? AMARILLO : elegida ? VERDE : GRIS, l);
+         texto_derecha(950, y + 9, 26, otra ? AMARILLO : elegida ? VERDE : GRIS, l);
          break;
       }
+      case OPC_AB:
+         texto(336, y + 9, 26, color, T("Intercambiar A y B"));
+         texto_derecha(950, y + 9, 26, ajustes_intercambio_ab() ? AMARILLO : elegida ? VERDE : GRIS,
+                       ajustes_intercambio_ab() ? T("Sí") : T("No"));
+         break;
+      case OPC_XY:
+         texto(336, y + 9, 26, color, T("Intercambiar X e Y"));
+         texto_derecha(950, y + 9, 26, ajustes_intercambio_xy() ? AMARILLO : elegida ? VERDE : GRIS,
+                       ajustes_intercambio_xy() ? T("Sí") : T("No"));
+         break;
+      case OPC_TACTIL:
+         texto(336, y + 9, 26, color, T("Tocar la pantalla"));
+         texto_derecha(950, y + 9, 26, ajustes_tactil_guia() ? AMARILLO : elegida ? VERDE : GRIS,
+                       ajustes_tactil_guia() ? T("Botón Guía de Xbox") : T("Ver estadísticas"));
+         break;
       case OPC_ACTUALIZAR:
-         texto(336, y + 12, 26, color, T("Actualizar la lista de juegos"));
+         texto(336, y + 9, 26, color, T("Actualizar la lista de juegos"));
          break;
       case OPC_CERRAR:
-         texto(336, y + 12, 26, xc_ahora_ms() < sUi.cerrarHasta ? ROJO : color, T("Cerrar sesión"));
+         texto(336, y + 9, 26, xc_ahora_ms() < sUi.cerrarHasta ? ROJO : color, T("Cerrar sesión"));
          break;
       }
    }
@@ -817,6 +836,10 @@ static void pantalla_opciones(void)
       texto_parrafo(316, OPC_Y + NUM_OPCIONES * OPC_PASO + 6, 648, 20, GRIS,
                     T("Para jugar desde un país donde Xbox Cloud Gaming no está disponible: Xbox verá tu conexión "
                       "como si fuera de ese país. Úsala bajo tu propio riesgo."));
+   } else if (sUi.opcion == OPC_TACTIL) {
+      texto_parrafo(316, OPC_Y + NUM_OPCIONES * OPC_PASO + 6, 648, 20, GRIS,
+                    T("Con el botón Guía, tocar la pantalla del GamePad abre el menú de Xbox. También puedes "
+                      "presionar a la vez los dos sticks (L3 + R3)."));
    }
 }
 
@@ -1124,11 +1147,39 @@ static void mandos_pro_parar(void)
 
 // ---------------------------------------------------------------- botones
 
+// Cambia de lugar dos botones del mando de Xbox: lo que estaba en uno pasa al otro.
+static uint16_t intercambiar(uint16_t b, uint16_t x, uint16_t y)
+{
+   uint16_t r = (uint16_t)(b & ~(x | y));
+   if (b & x) {
+      r |= y;
+   }
+   if (b & y) {
+      r |= x;
+   }
+   return r;
+}
+
 static void botones_juego(const VPADStatus *st, uint64_t ahora)
 {
    const uint32_t SALIR = VPAD_BUTTON_MINUS | VPAD_BUTTON_PLUS;
    XpMando m;
    mando_xbox(st, &m);
+   if (ajustes_intercambio_ab()) {
+      m.botones = intercambiar(m.botones, XP_A, XP_B);
+   }
+   if (ajustes_intercambio_xy()) {
+      m.botones = intercambiar(m.botones, XP_X, XP_Y);
+   }
+   // Guia (el boton de Xbox del centro): los dos sticks a la vez, o tocar la pantalla si se eligio asi
+   const uint32_t STICKS = VPAD_BUTTON_STICK_L | VPAD_BUTTON_STICK_R;
+   if ((st->hold & STICKS) == STICKS) {
+      m.botones &= (uint16_t)~(XP_LS | XP_RS);
+      m.botones |= XP_NEXUS;
+   }
+   if (sUi.guiaHasta > ahora) {
+      m.botones |= XP_NEXUS;
+   }
    if ((st->hold & SALIR) == SALIR) {
       m.botones &= (uint16_t)~(XP_MENU | XP_VISTA); // la combinacion para salir no le llega al juego
       if (!sUi.salirDesde) {
@@ -1145,7 +1196,11 @@ static void botones_juego(const VPADStatus *st, uint64_t ahora)
    // tocar la pantalla del GamePad muestra u oculta los numeros de la conexion
    int toca = st->tpNormal.touched != 0;
    if (toca && !sUi.tocando) {
-      sUi.verEstad = !sUi.verEstad;
+      if (ajustes_tactil_guia()) {
+         sUi.guiaHasta = ahora + 150; // un toque = una pulsacion corta del boton Guia
+      } else {
+         sUi.verEstad = !sUi.verEstad;
+      }
    }
    sUi.tocando = toca;
 }
@@ -1280,6 +1335,15 @@ static void elegir_opcion(uint64_t ahora)
    case OPC_REGION:
       cambiar_region(1);
       break;
+   case OPC_AB:
+      ajustes_poner_intercambio_ab(!ajustes_intercambio_ab());
+      break;
+   case OPC_XY:
+      ajustes_poner_intercambio_xy(!ajustes_intercambio_xy());
+      break;
+   case OPC_TACTIL:
+      ajustes_poner_tactil_guia(!ajustes_tactil_guia());
+      break;
    case OPC_ACTUALIZAR:
       sUi.idiomaCambio = sUi.regionCambio = 0; // ya se va a leer la lista
       cerrar_opciones();
@@ -1314,6 +1378,9 @@ static void botones_opciones(const VPADStatus *st, int d, uint64_t ahora, int to
    }
    if (sUi.opcion == OPC_REGION && (d & (DIR_IZQ | DIR_DER))) {
       cambiar_region((d & DIR_IZQ) ? -1 : 1);
+   }
+   if ((d & (DIR_IZQ | DIR_DER)) && (sUi.opcion == OPC_AB || sUi.opcion == OPC_XY || sUi.opcion == OPC_TACTIL)) {
+      elegir_opcion(ahora);
    }
    if (tocado) {
       for (int i = 0; i < NUM_OPCIONES; i++) {

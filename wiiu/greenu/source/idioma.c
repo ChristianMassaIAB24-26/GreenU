@@ -100,6 +100,22 @@ static const struct
      "Les noms des jeux sont rechargés dans la nouvelle langue."}},
    // ---- main.c / red.c: region (para paises donde Xbox Cloud Gaming no esta)
    {"Región", {"Region", "Região", "Région"}},
+   // ---- main.c: botones del mando y boton Guia
+   {"Intercambiar A y B", {"Swap A and B", "Trocar A e B", "Échanger A et B"}},
+   {"Intercambiar X e Y", {"Swap X and Y", "Trocar X e Y", "Échanger X et Y"}},
+   {"Tocar la pantalla", {"Touch the screen", "Tocar na tela", "Toucher l'écran"}},
+   {"Sí", {"Yes", "Sim", "Oui"}},
+   {"No", {"No", "Não", "Non"}},
+   {"Ver estadísticas", {"Show stats", "Ver estatísticas", "Afficher les stats"}},
+   {"Botón Guía de Xbox", {"Xbox Guide button", "Botão Guide do Xbox", "Bouton Guide Xbox"}},
+   {"Con el botón Guía, tocar la pantalla del GamePad abre el menú de Xbox. También puedes presionar a la vez los dos "
+    "sticks (L3 + R3).",
+    {"With the Guide button, touching the GamePad screen opens the Xbox menu. You can also press both sticks at once "
+     "(L3 + R3).",
+     "Com o botão Guide, tocar na tela do GamePad abre o menu do Xbox. Você também pode apertar os dois sticks ao "
+     "mesmo tempo (L3 + R3).",
+     "Avec le bouton Guide, toucher l'écran du GamePad ouvre le menu Xbox. Tu peux aussi appuyer sur les deux sticks "
+     "en même temps (L3 + R3)."}},
    {"Región: %s (vía %s)", {"Region: %s (via %s)", "Região: %s (via %s)", "Région : %s (via %s)"}},
    {"Automática", {"Automatic", "Automática", "Automatique"}},
    {"Estados Unidos", {"United States", "Estados Unidos", "États-Unis"}},

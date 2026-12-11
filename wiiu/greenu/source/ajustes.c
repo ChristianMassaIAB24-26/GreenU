@@ -6,6 +6,7 @@
 #include <whb/log.h>
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 
@@ -14,6 +15,7 @@
 
 static int sIdioma = -1;
 static int sRegion = RED_REGION_AUTOMATICA;
+static int sIntercambioAB, sIntercambioXY, sTactilGuia;
 
 void ajustes_cargar(void)
 {
@@ -35,6 +37,12 @@ void ajustes_cargar(void)
       } else if (strcmp(l, "region") == 0) {
          int r = red_region_de_clave(v);
          sRegion = r >= 0 ? r : RED_REGION_AUTOMATICA;
+      } else if (strcmp(l, "intercambiar_ab") == 0) {
+         sIntercambioAB = atoi(v) != 0;
+      } else if (strcmp(l, "intercambiar_xy") == 0) {
+         sIntercambioXY = atoi(v) != 0;
+      } else if (strcmp(l, "tactil_guia") == 0) {
+         sTactilGuia = atoi(v) != 0;
       }
    }
    fclose(f);
@@ -61,6 +69,15 @@ static int guardar(void)
    if (sRegion != RED_REGION_AUTOMATICA) {
       fprintf(f, "region=%s\n", red_region_clave(sRegion));
    }
+   if (sIntercambioAB) {
+      fprintf(f, "intercambiar_ab=1\n");
+   }
+   if (sIntercambioXY) {
+      fprintf(f, "intercambiar_xy=1\n");
+   }
+   if (sTactilGuia) {
+      fprintf(f, "tactil_guia=1\n");
+   }
    if (fclose(f) != 0) {
       WHBLogPrint("ajustes: no se pudo terminar de escribir ajustes.txt");
       return -1;
@@ -82,5 +99,38 @@ int ajustes_region(void)
 int ajustes_poner_region(int r)
 {
    sRegion = r >= 0 && r < RED_REGIONES ? r : RED_REGION_AUTOMATICA;
+   return guardar();
+}
+
+int ajustes_intercambio_ab(void)
+{
+   return sIntercambioAB;
+}
+
+int ajustes_poner_intercambio_ab(int v)
+{
+   sIntercambioAB = v != 0;
+   return guardar();
+}
+
+int ajustes_intercambio_xy(void)
+{
+   return sIntercambioXY;
+}
+
+int ajustes_poner_intercambio_xy(int v)
+{
+   sIntercambioXY = v != 0;
+   return guardar();
+}
+
+int ajustes_tactil_guia(void)
+{
+   return sTactilGuia;
+}
+
+int ajustes_poner_tactil_guia(int v)
+{
+   sTactilGuia = v != 0;
    return guardar();
 }

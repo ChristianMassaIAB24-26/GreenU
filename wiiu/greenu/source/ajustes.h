@@ -14,3 +14,13 @@ int ajustes_poner_idioma(int i);
 int ajustes_region(void);
 // La cambia y guarda el archivo. 0 si se pudo guardar.
 int ajustes_poner_region(int r);
+
+// Intercambia A con B y X con Y del mando de Xbox (por posicion, como en Nintendo o como en Xbox). 0 = normal.
+int ajustes_intercambio_ab(void);
+int ajustes_poner_intercambio_ab(int v);
+int ajustes_intercambio_xy(void);
+int ajustes_poner_intercambio_xy(int v);
+
+// 1 = en la partida, tocar la pantalla del GamePad pulsa el boton Guia/Inicio de Xbox (en vez de mostrar los numeros).
+int ajustes_tactil_guia(void);
+int ajustes_poner_tactil_guia(int v);
