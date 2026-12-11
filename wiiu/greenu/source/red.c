@@ -239,7 +239,12 @@ int red_pedir_en(int canal, const char *metodo, const char *url, const char *cue
       lista = curl_slist_append(lista, cabeceras[i]);
    }
 
-   struct curl_blob raices = {(void *)CERTIFICADOS_RAIZ, sizeof(CERTIFICADOS_RAIZ) - 1, CURL_BLOB_NOCOPY};
+   // GitHub (el actualizador) tiene otras raices que Microsoft y sus descargas pasan por una redireccion
+   int github = strstr(url, "://api.github.com/") || strstr(url, "://github.com/");
+   struct curl_blob raices = github ? (struct curl_blob){(void *)CERTIFICADOS_GITHUB, sizeof(CERTIFICADOS_GITHUB) - 1,
+                                                          CURL_BLOB_NOCOPY}
+                                    : (struct curl_blob){(void *)CERTIFICADOS_RAIZ, sizeof(CERTIFICADOS_RAIZ) - 1,
+                                                          CURL_BLOB_NOCOPY};
    char errbuf[CURL_ERROR_SIZE];
    errbuf[0] = 0;
 
@@ -257,7 +262,12 @@ int red_pedir_en(int canal, const char *metodo, const char *url, const char *cue
    }
    curl_easy_setopt(c, CURLOPT_IPRESOLVE, (long)CURL_IPRESOLVE_V4);
    curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT, 15L);
-   curl_easy_setopt(c, CURLOPT_TIMEOUT, 45L);
+   curl_easy_setopt(c, CURLOPT_TIMEOUT, github ? 300L : 45L);
+   if (github) {
+      curl_easy_setopt(c, CURLOPT_FOLLOWLOCATION, 1L);
+      curl_easy_setopt(c, CURLOPT_MAXREDIRS, 5L);
+      curl_easy_setopt(c, CURLOPT_PROTOCOLS_STR, "https"); // la redireccion tampoco puede bajar a http
+   }
    curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
    curl_easy_setopt(c, CURLOPT_ERRORBUFFER, errbuf);
    curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, escribir);

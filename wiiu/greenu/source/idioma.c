@@ -101,6 +101,40 @@ static const struct
    // ---- main.c / red.c: region (para paises donde Xbox Cloud Gaming no esta)
    {"Región", {"Region", "Região", "Région"}},
    // ---- main.c: botones del mando y boton Guia
+   // ---- main.c / actualizador.c: actualizar GreenU desde GitHub
+   {"Actualizar GreenU", {"Update GreenU", "Atualizar o GreenU", "Mettre à jour GreenU"}},
+   {"Buscando...", {"Checking...", "Procurando...", "Recherche..."}},
+   {"Ya tienes la última", {"You have the latest", "Você tem a última", "Tu as la dernière"}},
+   {"Instalar", {"Install", "Instalar", "Installer"}},
+   {"Descargando...", {"Downloading...", "Baixando...", "Téléchargement..."}},
+   {"Listo: abre GreenU otra vez", {"Done: open GreenU again", "Pronto: abra o GreenU de novo", "Terminé : rouvre GreenU"}},
+   {"Error: A para reintentar", {"Error: A to retry", "Erro: A para tentar de novo", "Erreur : A pour réessayer"}},
+   {"Buscar actualización", {"Check for updates", "Procurar atualização", "Chercher une mise à jour"}},
+   {"Baja la última versión de github.com/ChristianMassaIAB24-26/GreenU/releases y reemplaza greenu.wuhb en la SD. "
+    "Después abre GreenU otra vez.",
+    {"Downloads the latest version from github.com/ChristianMassaIAB24-26/GreenU/releases and replaces greenu.wuhb on "
+     "the SD card. Then open GreenU again.",
+     "Baixa a última versão de github.com/ChristianMassaIAB24-26/GreenU/releases e substitui o greenu.wuhb no SD. "
+     "Depois abra o GreenU de novo.",
+     "Télécharge la dernière version depuis github.com/ChristianMassaIAB24-26/GreenU/releases et remplace greenu.wuhb "
+     "sur la carte SD. Rouvre ensuite GreenU."}},
+   {"Cierra GreenU y ábrela otra vez para usar la nueva versión",
+    {"Close GreenU and open it again to use the new version",
+     "Feche o GreenU e abra de novo para usar a nova versão",
+     "Ferme GreenU et rouvre-le pour utiliser la nouvelle version"}},
+   {"Hay una versión nueva de GreenU", {"There is a new version of GreenU", "Há uma nova versão do GreenU", "Une nouvelle version de GreenU est disponible"}},
+   {"+ > Actualizar GreenU", {"+ > Update GreenU", "+ > Atualizar o GreenU", "+ > Mettre à jour GreenU"}},
+   {"No se pudo conectar con GitHub", {"Could not reach GitHub", "Não foi possível conectar ao GitHub", "Impossible de joindre GitHub"}},
+   {"GitHub no dio la última versión", {"GitHub did not return the latest version", "O GitHub não deu a última versão", "GitHub n'a pas donné la dernière version"}},
+   {"La última versión no trae greenu.wuhb", {"The latest release has no greenu.wuhb", "A última versão não traz greenu.wuhb", "La dernière version n'a pas de greenu.wuhb"}},
+   {"No se pudo descargar la actualización", {"Could not download the update", "Não foi possível baixar a atualização", "Impossible de télécharger la mise à jour"}},
+   {"La descarga llegó incompleta o dañada", {"The download is incomplete or damaged", "O download está incompleto ou danificado", "Le téléchargement est incomplet ou endommagé"}},
+   {"No se pudo escribir en la SD", {"Could not write to the SD card", "Não foi possível gravar no SD", "Impossible d'écrire sur la carte SD"}},
+   {"No se pudo reemplazar greenu.wuhb", {"Could not replace greenu.wuhb", "Não foi possível substituir o greenu.wuhb", "Impossible de remplacer greenu.wuhb"}},
+   {"No encontré greenu.wuhb en SD:/wiiu/apps. La nueva quedó en SD:/wiiu/greenu/greenu_nueva.wuhb",
+    {"greenu.wuhb was not found in SD:/wiiu/apps. The new one is in SD:/wiiu/greenu/greenu_nueva.wuhb",
+     "Não encontrei o greenu.wuhb em SD:/wiiu/apps. O novo ficou em SD:/wiiu/greenu/greenu_nueva.wuhb",
+     "greenu.wuhb introuvable dans SD:/wiiu/apps. Le nouveau est dans SD:/wiiu/greenu/greenu_nueva.wuhb"}},
    {"Intercambiar A y B", {"Swap A and B", "Trocar A e B", "Échanger A et B"}},
    {"Intercambiar X e Y", {"Swap X and Y", "Trocar X e Y", "Échanger X et Y"}},
    {"Tocar la pantalla", {"Touch the screen", "Tocar na tela", "Toucher l'écran"}},
@@ -108,14 +142,14 @@ static const struct
    {"No", {"No", "Não", "Non"}},
    {"Ver estadísticas", {"Show stats", "Ver estatísticas", "Afficher les stats"}},
    {"Botón Guía de Xbox", {"Xbox Guide button", "Botão Guide do Xbox", "Bouton Guide Xbox"}},
-   {"Con el botón Guía, tocar la pantalla del GamePad abre el menú de Xbox. También puedes presionar a la vez los dos "
-    "sticks (L3 + R3).",
-    {"With the Guide button, touching the GamePad screen opens the Xbox menu. You can also press both sticks at once "
-     "(L3 + R3).",
-     "Com o botão Guide, tocar na tela do GamePad abre o menu do Xbox. Você também pode apertar os dois sticks ao "
-     "mesmo tempo (L3 + R3).",
-     "Avec le bouton Guide, toucher l'écran du GamePad ouvre le menu Xbox. Tu peux aussi appuyer sur les deux sticks "
-     "en même temps (L3 + R3)."}},
+   {"Con el botón Guía, tocar la pantalla del GamePad abre el menú de Xbox. También puedes mantener L + R + ZL + ZR a la "
+    "vez.",
+    {"With the Guide button, touching the GamePad screen opens the Xbox menu. You can also hold L + R + ZL + ZR at the "
+     "same time.",
+     "Com o botão Guide, tocar na tela do GamePad abre o menu do Xbox. Você também pode segurar L + R + ZL + ZR ao "
+     "mesmo tempo.",
+     "Avec le bouton Guide, toucher l'écran du GamePad ouvre le menu Xbox. Tu peux aussi maintenir L + R + ZL + ZR "
+     "en même temps."}},
    {"Región: %s (vía %s)", {"Region: %s (via %s)", "Região: %s (via %s)", "Région : %s (via %s)"}},
    {"Automática", {"Automatic", "Automática", "Automatique"}},
    {"Estados Unidos", {"United States", "Estados Unidos", "États-Unis"}},

@@ -7,6 +7,7 @@
 // Pantallas en TV y GamePad; el registro va por UDP (tools/udp_log.py en la PC). En SD:/wiiu/greenu/ se guardan la
 // sesion (cuenta.json), los ajustes (ajustes.txt), las caratulas (caratulas/) y los pasos del ultimo cierre de la
 // app (salida.txt).
+#include "actualizador.h"
 #include "ajustes.h"
 #include "caratulas.h"
 #include "decodificador.h"
@@ -16,6 +17,7 @@
 #include "red.h"
 #include "stream.h"
 #include "texto.h"
+#include "version.h"
 #include "xcloud.h"
 
 #include <coreinit/thread.h>
@@ -35,7 +37,6 @@
 #include <string.h>
 #include <sys/stat.h>
 
-#define VERSION "1.1"
 #define ARCHIVO_SALIDA "fs:/vol/external01/wiiu/greenu/salida.txt"
 
 #define FONDO    0x0F1417
@@ -86,13 +87,14 @@ enum
    OPC_AB,
    OPC_XY,
    OPC_TACTIL,
+   OPC_APP,
    OPC_ACTUALIZAR,
    OPC_CERRAR,
    NUM_OPCIONES
 };
 #define OPC_Y    176.0f // primera fila del panel de opciones
-#define OPC_PASO 52.0f
-#define OPC_ALTO 46.0f
+#define OPC_PASO 50.0f
+#define OPC_ALTO 44.0f
 
 typedef struct
 {
@@ -824,6 +826,43 @@ static void pantalla_opciones(void)
          texto_derecha(950, y + 9, 26, ajustes_tactil_guia() ? AMARILLO : elegida ? VERDE : GRIS,
                        ajustes_tactil_guia() ? T("Botón Guía de Xbox") : T("Ver estadísticas"));
          break;
+      case OPC_APP: {
+         texto(336, y + 9, 26, color, T("Actualizar GreenU"));
+         char l[96], v[24], e[160];
+         ActEstado est = act_estado();
+         act_version(v, sizeof(v));
+         act_error(e, sizeof(e));
+         uint32_t c = elegida ? VERDE : GRIS;
+         switch (est) {
+         case ACT_BUSCANDO:
+            snprintf(l, sizeof(l), "%s", T("Buscando..."));
+            break;
+         case ACT_AL_DIA:
+            snprintf(l, sizeof(l), "%s", T("Ya tienes la última"));
+            break;
+         case ACT_HAY:
+            snprintf(l, sizeof(l), "%s %s", T("Instalar"), v);
+            c = AMARILLO;
+            break;
+         case ACT_DESCARGANDO:
+            snprintf(l, sizeof(l), "%s", T("Descargando..."));
+            c = AMARILLO;
+            break;
+         case ACT_LISTO:
+            snprintf(l, sizeof(l), "%s", T("Listo: abre GreenU otra vez"));
+            c = VERDE;
+            break;
+         case ACT_ERROR:
+            snprintf(l, sizeof(l), "%s", T("Error: A para reintentar"));
+            c = ROJO;
+            break;
+         default:
+            snprintf(l, sizeof(l), "%s", T("Buscar actualización"));
+            break;
+         }
+         texto_derecha(950, y + 9, 26, c, l);
+         break;
+      }
       case OPC_ACTUALIZAR:
          texto(336, y + 9, 26, color, T("Actualizar la lista de juegos"));
          break;
@@ -839,7 +878,17 @@ static void pantalla_opciones(void)
    } else if (sUi.opcion == OPC_TACTIL) {
       texto_parrafo(316, OPC_Y + NUM_OPCIONES * OPC_PASO + 6, 648, 20, GRIS,
                     T("Con el botón Guía, tocar la pantalla del GamePad abre el menú de Xbox. También puedes "
-                      "presionar a la vez los dos sticks (L3 + R3)."));
+                      "mantener L + R + ZL + ZR a la vez."));
+   } else if (sUi.opcion == OPC_APP) {
+      char e[160];
+      act_error(e, sizeof(e));
+      if (act_estado() == ACT_ERROR) {
+         texto_parrafo(316, OPC_Y + NUM_OPCIONES * OPC_PASO + 6, 648, 20, ROJO, e);
+      } else {
+         texto_parrafo(316, OPC_Y + NUM_OPCIONES * OPC_PASO + 6, 648, 20, GRIS,
+                       T("Baja la última versión de github.com/ChristianMassaIAB24-26/GreenU/releases y reemplaza "
+                         "greenu.wuhb en la SD. Después abre GreenU otra vez."));
+      }
    }
 }
 
@@ -1171,10 +1220,12 @@ static void botones_juego(const VPADStatus *st, uint64_t ahora)
    if (ajustes_intercambio_xy()) {
       m.botones = intercambiar(m.botones, XP_X, XP_Y);
    }
-   // Guia (el boton de Xbox del centro): los dos sticks a la vez, o tocar la pantalla si se eligio asi
-   const uint32_t STICKS = VPAD_BUTTON_STICK_L | VPAD_BUTTON_STICK_R;
-   if ((st->hold & STICKS) == STICKS) {
-      m.botones &= (uint16_t)~(XP_LS | XP_RS);
+   // Guia (el boton de Xbox del centro): L + R + ZL + ZR a la vez (ningun juego usa esa combinacion; L3 + R3 si:
+   // GTA lo usa), o tocar la pantalla si se eligio asi. Mientras dura, el juego no ve esos botones.
+   const uint32_t HOMBROS = VPAD_BUTTON_L | VPAD_BUTTON_R | VPAD_BUTTON_ZL | VPAD_BUTTON_ZR;
+   if ((st->hold & HOMBROS) == HOMBROS) {
+      m.botones &= (uint16_t)~(XP_LB | XP_RB);
+      m.lt = m.rt = 0;
       m.botones |= XP_NEXUS;
    }
    if (sUi.guiaHasta > ahora) {
@@ -1343,6 +1394,15 @@ static void elegir_opcion(uint64_t ahora)
       break;
    case OPC_TACTIL:
       ajustes_poner_tactil_guia(!ajustes_tactil_guia());
+      break;
+   case OPC_APP:
+      if (act_estado() == ACT_HAY) {
+         act_instalar();
+      } else if (act_estado() == ACT_LISTO) {
+         avisar(T("Cierra GreenU y ábrela otra vez para usar la nueva versión"), 4000);
+      } else {
+         act_buscar();
+      }
       break;
    case OPC_ACTUALIZAR:
       sUi.idiomaCambio = sUi.regionCambio = 0; // ya se va a leer la lista
@@ -1527,6 +1587,15 @@ static void botones_lista(const VPADStatus *st, int d, uint64_t ahora, int tocad
 
 static void botones(void)
 {
+   // al empezar la app el actualizador pregunta a GitHub; si hay una version nueva se avisa una sola vez
+   static int avisoAct;
+   if (!avisoAct && act_estado() == ACT_HAY) {
+      avisoAct = 1;
+      char v[24], m[160];
+      act_version(v, sizeof(v));
+      snprintf(m, sizeof(m), "%s %s: %s", T("Hay una versión nueva de GreenU"), v, T("+ > Actualizar GreenU"));
+      avisar(m, 6000);
+   }
    // Lo ultimo que llego del GamePad: si en este cuadro no hay muestra nueva se repite (sin pulsaciones nuevas), y
    // si el GamePad no esta (apagado o lejos) queda en cero y se sigue con los controles Pro.
    static VPADStatus gamepad;
@@ -1809,6 +1878,8 @@ int main(int argc, char **argv)
       dec_close();
    }
    red_iniciar();
+   act_iniciar();
+   act_buscar(); // sin avisar: solo si hay una nueva se le dice al usuario (ver botones)
    stream_iniciar();
    if (xc_iniciar() != 0) {
       WHBLogPrint("no se pudo crear el hilo de red");

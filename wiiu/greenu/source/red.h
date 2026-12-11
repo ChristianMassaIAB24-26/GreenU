@@ -16,6 +16,7 @@ enum
 {
    RED_PRINCIPAL,
    RED_IMAGENES,
+   RED_ACTUALIZAR, // el actualizador (actualizador.c)
    RED_CANALES
 };
 

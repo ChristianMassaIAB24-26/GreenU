@@ -39,6 +39,12 @@ sin probar en una consola.*
 
 Jugando, el GamePad (y cualquier control Pro, hasta 4, con vibración) es un control de Xbox por posición (el botón de abajo es la A de Xbox, el de la derecha la B,
 etc.; ZL/ZR son los gatillos). Mantener **- y +** para salir del juego; tocar la pantalla del GamePad muestra los
+
+**Botón Guía de Xbox:** mantén **L + R + ZL + ZR** a la vez (el juego no ve esos botones mientras tanto). En
+**Opciones (+)** también puedes hacer que tocar la pantalla del GamePad lo pulse, e intercambiar A/B y X/Y.
+
+**Actualizaciones:** GreenU mira la última release de GitHub al abrirse y te avisa si hay una nueva.
+**Opciones (+) > Actualizar GreenU** la descarga y reemplaza `greenu.wuhb` en la SD; después abre GreenU otra vez.
 números de la conexión.
 
 ¿Vives en un país donde Xbox Cloud Gaming no está disponible? En **Opciones > Región** Xbox ve tu conexión como

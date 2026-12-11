@@ -48,6 +48,12 @@ While playing, the GamePad (and any Pro Controller) is an Xbox controller by pos
 (A) is B, the left one (Y) is X and the top one (X) is Y; L/R are LB/RB, ZL/ZR the triggers, + is Menu and − is
 View. **Hold − and + to leave the game.** Touch the GamePad screen to show the connection's numbers.
 
+**Xbox Guide button:** hold **L + R + ZL + ZR** at the same time (the game does not see those buttons while you do).
+In **Options (+)** you can also make a tap on the GamePad screen press it, and swap A/B and X/Y.
+
+**Updates:** GreenU checks the latest release on GitHub when it starts and tells you if there is a new one.
+**Options (+) > Update GreenU** downloads it and replaces `greenu.wuhb` on the SD card; open GreenU again afterwards.
+
 ## Good to know
 
 - 720p is the most the console can do at 60 fps: its decoder takes ~18 ms per 1080p frame.
