@@ -37,7 +37,10 @@ typedef struct
 typedef struct
 {
    uint32_t paqVideo, paqAudio, paqOtros, srtpMalos, srtcpMalos, sr, nacks, plis, stunPeticiones;
-   uint32_t reintentos, recuperados, rttMs; // reenvios: NACK repetidos, paquetes que si llegaron, ida y vuelta
+   uint32_t reintentos, recuperados; // reenvios: NACK repetidos y paquetes que si llegaron
+   uint32_t rttMs;                   // ida y vuelta medida con las comprobaciones STUN (0 = aun sin medir)
+   uint32_t perdidaPorMil;           // video que no llego a la primera, en el ultimo segundo
+   uint32_t sinRecibirMs;            // tiempo desde lo ultimo que mando el servidor
    uint32_t relleno;                        // paquetes de video de solo relleno
    uint64_t bytesVideo;
    uint32_t cuadros, tirados, resincronias, sinLugar, ultimoTam;

@@ -22,12 +22,17 @@
 #define CADA_MANDO_MS 50
 #define CADA_CLAVE_MS 500          // entre pedidos de cuadro clave mientras la imagen esta detenida esperandolo
 #define CONGELADO_MS 250           // sin cuadros nuevos mas que esto: se anota en el registro
+#define CORTE_FIN_MS 10000         // tanto asi: se da por perdida la conexion (xcloud.c vuelve a conectar)
+#define CORTE_MS 1000              // sin nada del servidor mas que esto: la red esta cortada, no se manda el mando
 #define ESPERA_CONEXION_MS 30000       // de arrancar al primer cuadro
 
 // Lo que el cliente dice que puede mostrar (igual que el preset 720 de tools/xcloud_restest.py).
 #define ANCHO 1280
 #define ALTO 720
-#define KBPS 10000
+#define KBPS 10000              // tasa maxima (calidad automatica)
+#define KBPS_MIN 2000           // por debajo de esto no se baja
+#define PERDIDA_MALA 50         // por mil: dos segundos seguidos asi y se pide menos
+#define PERDIDA_BUENA 20        // por mil: cinco segundos seguidos asi y se pide un poco mas
 #define FPS 60
 
 typedef struct
@@ -53,6 +58,11 @@ static uint64_t sUltimoEncolado;
 static uint32_t sTiradosCola, sCongelados, sMsCongelado;
 static uint32_t sAlEncolar[4]; // recibidos, tirados por la cola, tirados y resincronias de la red
 static XpMando sEnviado;
+static volatile int sTecho = KBPS; // lo elegido en Opciones
+static volatile int sTasa = KBPS;  // lo que se le pide ahora al servidor
+static uint64_t sUltimaTasa;
+static int sMalos, sBuenos;
+static volatile int sCerroServidor;
 
 // compartido con el hilo principal (sCola)
 static OSMutex sCola;
@@ -147,6 +157,7 @@ static void en_mensaje(void *ud, const char *canal, int texto, const uint8_t *d,
    if (xp_es_desconexion(d, n, motivo, sizeof(motivo))) {
       char m[128];
       snprintf(m, sizeof(m), T("Xbox cerró la sesión (%s)"), motivo[0] ? motivo : T("sin motivo"));
+      sCerroServidor = 1;
       terminar_con(m);
       return;
    }
@@ -159,7 +170,7 @@ static void en_mensaje(void *ud, const char *canal, int texto, const uint8_t *d,
       xp_resolucion(t, sizeof(t), "720");
       mandar_texto("control", t);
       static char inicio[XP_MENSAJES_INICIO][768];
-      xp_mensajes_inicio(ANCHO, ALTO, KBPS, FPS, inicio);
+      xp_mensajes_inicio(ANCHO, ALTO, sTecho, FPS, inicio);
       for (int i = 0; i < XP_MENSAJES_INICIO; i++) {
          mandar_texto("message", inicio[i]);
       }
@@ -167,7 +178,7 @@ static void en_mensaje(void *ud, const char *canal, int texto, const uint8_t *d,
       int nb = xp_metadatos(&sEntrada, b);
       pc_enviar(sPc, "input", 0, b, nb);
       pedir_clave_servidor();
-      plat_log("stream: HandshakeAck; configuracion mandada (%dx%d, %d kbps, %d fps)", ANCHO, ALTO, KBPS, FPS);
+      plat_log("stream: HandshakeAck; configuracion mandada (%dx%d, %d kbps, %d fps)", ANCHO, ALTO, sTecho, FPS);
    }
 }
 
@@ -271,6 +282,13 @@ static void en_video(void *ud, const uint8_t *au, int n, int clave)
 
 static void mandar_mando(uint64_t ahora)
 {
+   // Durante un corte no se manda: el canal es confiable y ordenado, y al volver la red el juego ejecutaria las
+   // pulsaciones viejas. Lo que este apretado cuando vuelva sale en seguida.
+   PcEstad red;
+   pc_estad(sPc, &red);
+   if (red.sinRecibirMs > CORTE_MS) {
+      return;
+   }
    XpMando m;
    uint32_t v;
    OSLockMutex(&sCola);
@@ -291,6 +309,44 @@ static void mandar_mando(uint64_t ahora)
    sEnviado = m;
 }
 
+// Cada segundo, segun lo que no llego a la primera: se pide menos vídeo enseguida y se vuelve a subir despacio.
+static void adaptar_tasa(uint64_t ahora)
+{
+   if (ahora - sUltimaTasa < 1000) {
+      return;
+   }
+   sUltimaTasa = ahora;
+   PcEstad s;
+   pc_estad(sPc, &s);
+   if (s.sinRecibirMs > CORTE_FIN_MS && sEstado == ST_JUGANDO) {
+      char m[160];
+      snprintf(m, sizeof(m), T("Se perdió la conexión: %s"), T("no llega nada de la consola"));
+      terminar_con(m);
+      return;
+   }
+   if (s.sinRecibirMs > CORTE_MS) {
+      return; // un corte no es falta de ancho de banda
+   }
+   sMalos = s.perdidaPorMil > PERDIDA_MALA ? sMalos + 1 : 0;
+   sBuenos = s.perdidaPorMil < PERDIDA_BUENA ? sBuenos + 1 : 0;
+   int antes = sTasa, tasa = antes;
+   if (sMalos >= 2) {
+      sMalos = 0;
+      tasa = tasa * 3 / 4;
+      tasa = tasa < KBPS_MIN ? KBPS_MIN : tasa;
+   } else if (sBuenos >= 5) {
+      sBuenos = 0;
+      tasa += 500;
+   }
+   tasa = tasa > sTecho ? sTecho : tasa;
+   if (tasa != antes) {
+      sTasa = tasa;
+      pc_poner_tasa(sPc, (uint32_t)tasa * 1000u);
+      plat_log("stream: calidad: se piden %d kbps (antes %d; perdida %u.%u %%)", tasa, antes,
+               (unsigned)(s.perdidaPorMil / 10), (unsigned)(s.perdidaPorMil % 10));
+   }
+}
+
 // lo que habia en el informe anterior; hilo() lo pone en cero en cada partida (los contadores de Pc empiezan de 0)
 static uint64_t sBytesAntes, sTAntes;
 static uint32_t sCuadrosAntes;
@@ -307,6 +363,8 @@ static void informe(uint64_t ahora)
             (unsigned)s.resincronias, (unsigned)s.nacks, (unsigned)s.reintentos, (unsigned)s.recuperados,
             (unsigned)s.rttMs, (unsigned)s.plis, (unsigned)s.relleno, (unsigned)s.srtpMalos, (unsigned)sDesbordes,
             sCuantos, (unsigned)sCongelados, (unsigned)sMsCongelado);
+   plat_log("red: ida y vuelta %u ms, perdida %u.%u %%, sin recibir nada %u ms", (unsigned)s.rttMs,
+            (unsigned)(s.perdidaPorMil / 10), (unsigned)(s.perdidaPorMil % 10), (unsigned)s.sinRecibirMs);
    AudioEstad a;
    audio_estad(&a);
    plat_log("audio: %s | paq %u, perdidos %u (inventados %u, FEC %u), tarde %u, errores %u, sin audio %u, "
@@ -351,6 +409,7 @@ static int hilo(int argc, void *argv)
       }
       if (sAck && e == PC_LISTA) {
          mandar_mando(ahora);
+         adaptar_tasa(ahora);
          OSLockMutex(&sCola);
          int delDecodificador = sPedirClave;
          int esperando = sEsperarClave;
@@ -382,6 +441,21 @@ void stream_iniciar(void)
    OSInitMutex(&sCola);
 }
 
+void stream_poner_calidad(int kbps)
+{
+   sTecho = kbps >= KBPS_MIN && kbps < KBPS ? kbps : KBPS;
+}
+
+int stream_cerro_servidor(void)
+{
+   return sCerroServidor;
+}
+
+int stream_tasa(void)
+{
+   return sTasa;
+}
+
 int stream_crear(char *sdp, int max)
 {
    stream_terminar();
@@ -394,6 +468,10 @@ int stream_crear(char *sdp, int max)
    memset(&sEntrada, 0, sizeof(sEntrada));
    memset(&sEnviado, 0, sizeof(sEnviado));
    sUltimoMando = sUltimaClave = 0;
+   sUltimaTasa = 0;
+   sMalos = sBuenos = 0;
+   sTasa = sTecho;
+   sCerroServidor = 0;
    sMotivo[0] = 0;
    OSLockMutex(&sCola);
    sIni = sCuantos = sTomada = 0;
@@ -414,6 +492,7 @@ int stream_crear(char *sdp, int max)
    if (!sPc) {
       return -1;
    }
+   pc_poner_tasa(sPc, (uint32_t)sTasa * 1000u);
    if (pc_oferta(sPc, sdp, max) < 0) {
       pc_destruir(sPc);
       sPc = NULL;

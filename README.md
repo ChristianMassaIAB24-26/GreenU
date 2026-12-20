@@ -27,6 +27,9 @@ your Xbox cloud games on the TV and the Wii U GamePad at the same time, with the
 
 ## Controls
 
+When it opens, GreenU asks what to load: **Consoles** (remote play from your own Xbox) or **Online Library** (your
+cloud games). Only the one you choose is loaded; L / R switches to the other one later.
+
 In the game list (GamePad or Pro Controller, same buttons):
 
 | Button | Does |
@@ -35,18 +38,19 @@ In the game list (GamePad or Pro Controller, same buttons):
 | A | play |
 | Y | search |
 | B | clear the search |
-| L / R | switch between cloud games and your consoles (if the account has an Xbox) |
-| + | Options: language, region, refresh the list, sign out |
+| L / R | switch between the Online Library and your consoles |
+| + | Options: language, region, quality, buttons, update GreenU, refresh the list, sign out |
 
 **Remote play from your own Xbox:** if the account has an Xbox with remote features turned on (Settings > Devices &
-connections > Remote features), L / R switches to **Your consoles**; A connects and plays whatever is open on it. The
+connections > Remote features), choose **Consoles** (or press L / R in the library); A connects and plays whatever is open on it. The
 Xbox has to be on or asleep (an asleep one is woken up, which can take a minute). It does not depend on the country:
-if Xbox Cloud Gaming does not let the account in but it has an Xbox, GreenU opens straight on your consoles. Same
+if Xbox Cloud Gaming does not let the account in but it has an Xbox, the consoles still work. Same
 protocol as green-nx's remote play. *Not tested on a console yet.*
 
 While playing, the GamePad (and any Pro Controller) is an Xbox controller by position: the bottom button (Wii U B) is Xbox A, the right one
 (A) is B, the left one (Y) is X and the top one (X) is Y; L/R are LB/RB, ZL/ZR the triggers, + is Menu and − is
-View. **Hold − and + to leave the game.** Touch the GamePad screen to show the connection's numbers.
+View. **HOME is the Xbox button** while the game is on screen: the Wii U's HOME Menu opens again once you leave the
+game. **Hold − and + to leave the game.** Touch the GamePad screen to show the connection's numbers.
 
 **Xbox Guide button:** hold **L + R + ZL + ZR** at the same time (the game does not see those buttons while you do).
 In **Options (+)** you can also make a tap on the GamePad screen press it, and swap A/B and X/Y.
@@ -65,7 +69,8 @@ In **Options (+)** you can also make a tap on the GamePad screen press it, and s
   Pick the closest one: the game runs on a server in that region, so a far one adds lag. Use it at your own risk.
 - GreenU keeps its files in `SD:/wiiu/greenu/`: `cuenta.json` is your signed-in session (**keep it private**: it
   lets whoever has it use your account; Options > Sign out deletes it), `ajustes.txt` the language and region,
-  `caratulas/` the covers, and `salida.txt` the steps of the last time the app closed (if the console ever
+  `caratulas/` the covers, `nombres-*.txt` the game names (so they are not downloaded every time; Options >
+  Refresh the game list downloads them again), and `salida.txt` the steps of the last time the app closed (if the console ever
   hangs when closing GreenU, that file shows where).
 
 ## Build
@@ -85,7 +90,7 @@ with `git apply -p1` from there, and run `wiiu/libs/build_wiiu.sh`.
 - `wiiu/greenu/source/rtc/`: a small WebRTC of its own: STUN/ICE, DTLS-SRTP, SCTP data channels, a jitter
   buffer with NACK.
 - `stream.c` (video and controller), `audio.c` (Opus through AX), `gpu.c` / `texto.c` (GX2 and the system font),
-  `caratulas.c` / `imagen.c` (covers), `idioma.c` (translations), `main.c` (screens and buttons).
+  `caratulas.c` / `imagen.c` (covers), `nombres.c` (saved game names), `idioma.c` (translations), `main.c` (screens and buttons).
 - `tools/rtc_pc/` builds the WebRTC core, `stream.c`, `audio.c` and `imagen.c` for the PC, to test them against
   `tools/rtc_loopback.py`, a local WebRTC server that behaves like xCloud.
 - `wiiu/hola` and `wiiu/reproductor` are the first test apps (network, and the H.264 decoder).

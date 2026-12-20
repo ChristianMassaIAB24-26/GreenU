@@ -59,6 +59,9 @@ int red_pedir(const char *metodo, const char *url, const char *cuerpo, const cha
 // Igual, por el canal 'canal' (RED_...), para pedir desde otro hilo.
 int red_pedir_en(int canal, const char *metodo, const char *url, const char *cuerpo, const char *tipo,
                  const char *const *cabeceras, RedRespuesta *r);
+// Igual que red_pedir pero rindiendose a los 'segundos' (para lo que no puede dejar esperando: keepalive y cierre).
+int red_pedir_plazo(long segundos, const char *metodo, const char *url, const char *cuerpo, const char *tipo,
+                    const char *const *cabeceras, RedRespuesta *r);
 void red_liberar(RedRespuesta *r);
 
 // Arma "k1=v1&k2=v2" (application/x-www-form-urlencoded) de una lista "k1", "v1", ..., NULL. Liberar con free().

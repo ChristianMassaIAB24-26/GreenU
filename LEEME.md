@@ -19,6 +19,9 @@ Se necesita una Wii U con Aroma y una cuenta de Microsoft: GreenU juega lo que l
    computadora y escribir el código.
 3. Recomendado: salida de TV de la consola a 720p (Configuración de la consola > TV), porque el juego llega en 720p.
 
+Al abrirse, GreenU pregunta qué cargar: **Consolas** (jugar a distancia con tu Xbox) o **Biblioteca Online** (tus
+juegos en la nube). Solo se carga lo que se elige; después, con L / R se pasa a lo otro.
+
 Controles en la lista (GamePad o control Pro, con los mismos botones):
 
 | Botón | Qué hace |
@@ -27,25 +30,26 @@ Controles en la lista (GamePad o control Pro, con los mismos botones):
 | A | jugar |
 | Y | buscar (teclado en pantalla) |
 | B | quitar la búsqueda |
-| L / R | cambiar entre los juegos en la nube y tus consolas (si la cuenta tiene alguna Xbox) |
-| + | Opciones: idioma, región, actualizar la lista, cerrar sesión |
+| L / R | cambiar entre la Biblioteca Online y tus consolas |
+| + | Opciones: idioma, región, calidad, botones, actualizar GreenU o la lista, cerrar sesión |
 
 **Juego a distancia con tu propia Xbox:** si la cuenta tiene una Xbox con las funciones remotas activadas
-(Configuración > Dispositivos y conexiones > Funciones remotas), con L / R se pasa a **Tus consolas**; con A se
+(Configuración > Dispositivos y conexiones > Funciones remotas), elegir **Consolas** (o L / R desde la biblioteca); con A se
 conecta y se juega a lo que tenga abierto. La Xbox tiene que estar encendida o en reposo (si está en reposo, la
 despierta: puede tardar un minuto). No depende del país: si Xbox Cloud Gaming no deja entrar a la cuenta pero tiene
-una Xbox, GreenU abre directamente en tus consolas. Mismo protocolo que el juego a distancia de green-nx. *Todavía
+una Xbox, las consolas funcionan igual. Mismo protocolo que el juego a distancia de green-nx. *Todavía
 sin probar en una consola.*
 
 Jugando, el GamePad (y cualquier control Pro, hasta 4, con vibración) es un control de Xbox por posición (el botón de abajo es la A de Xbox, el de la derecha la B,
-etc.; ZL/ZR son los gatillos). Mantener **- y +** para salir del juego; tocar la pantalla del GamePad muestra los
+etc.; ZL/ZR son los gatillos). **HOME es el botón Xbox** mientras se ve el juego: el menú HOME de la Wii U vuelve a
+abrirse al salir de la partida. Mantener **- y +** para salir del juego; tocar la pantalla del GamePad muestra los
+números de la conexión.
 
 **Botón Guía de Xbox:** mantén **L + R + ZL + ZR** a la vez (el juego no ve esos botones mientras tanto). En
 **Opciones (+)** también puedes hacer que tocar la pantalla del GamePad lo pulse, e intercambiar A/B y X/Y.
 
 **Actualizaciones:** GreenU mira la última release de GitHub al abrirse y te avisa si hay una nueva.
 **Opciones (+) > Actualizar GreenU** la descarga y reemplaza `greenu.wuhb` en la SD; después abre GreenU otra vez.
-números de la conexión.
 
 ¿Vives en un país donde Xbox Cloud Gaming no está disponible? En **Opciones > Región** Xbox ve tu conexión como
 si fuera de Estados Unidos, Brasil, Japón, Corea del Sur o Polonia (lo mismo que hacen green-nx y Better xCloud).
@@ -54,7 +58,8 @@ riesgo.
 
 En la SD (`SD:/wiiu/greenu/`) quedan la sesión (`cuenta.json`, **privado**: quien lo tenga puede usar la
 cuenta; Opciones > Cerrar sesión lo borra), los ajustes
-(`ajustes.txt`: idioma y región), el caché de carátulas (`caratulas/`) y
+(`ajustes.txt`: idioma y región), el caché de carátulas (`caratulas/`), los nombres de los juegos
+(`nombres-*.txt`, para no bajarlos en cada arranque; Opciones > Actualizar la lista los vuelve a bajar) y
 `salida.txt`, los pasos de la última vez que se cerró la app (si la consola se traba al cerrar, ahí se ve dónde). El registro se ve en la PC con `python tools/udp_log.py`.
 
 ## Compilar
@@ -74,7 +79,7 @@ El icono y las pantallas de arranque (`wiiu/greenu/meta/`) se dibujan con `pytho
 
 - `wiiu/greenu/source/`: la app. `xcloud.c` (cuenta, lista y sesiones de xCloud), `rtc/` (WebRTC propio: STUN,
   DTLS-SRTP, SCTP, jitter), `stream.c` (video y control), `audio.c` (Opus), `gpu.c` / `texto.c` (GX2 y la fuente del
-  sistema), `caratulas.c` / `imagen.c` (carátulas), `idioma.c` (traducciones), `main.c` (pantallas y botones).
+  sistema), `caratulas.c` / `imagen.c` (carátulas), `nombres.c` (nombres guardados), `idioma.c` (traducciones), `main.c` (pantallas y botones).
 - `wiiu/hola`, `wiiu/reproductor`: pruebas de las primeras fases (red y decodificador de video).
 - `tools/rtc_pc/`: el núcleo WebRTC, `stream.c`, `audio.c` e `imagen.c` compilados en la PC (`build.sh`), para
   probarlos contra `tools/rtc_loopback.py` (un servidor WebRTC local que imita a xCloud) sin tocar xCloud.

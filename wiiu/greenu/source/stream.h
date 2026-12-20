@@ -24,6 +24,14 @@ typedef enum
 // Una vez, al empezar la app (antes de que cualquier hilo use lo demas).
 void stream_iniciar(void);
 
+// Calidad: techo en kbps de la tasa de video que se le pide al servidor (0 = automatica, sin limite propio). Con
+// perdidas se pide menos y luego se vuelve a subir, sin pasar del techo. Vale desde la siguiente partida.
+void stream_poner_calidad(int kbps);
+int stream_tasa(void); // lo que se esta pidiendo ahora, en kbps
+
+// 1 si la transmision termino porque el servidor lo dijo (y no porque se corto la red).
+int stream_cerro_servidor(void);
+
 // ---- hilo de red
 int stream_crear(char *sdp, int max); // abre la conexion y arma la oferta; 0 si funciono
 int stream_candidatos(char (*lineas)[160], int max);

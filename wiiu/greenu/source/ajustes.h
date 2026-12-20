@@ -15,6 +15,11 @@ int ajustes_region(void);
 // La cambia y guarda el archivo. 0 si se pudo guardar.
 int ajustes_poner_region(int r);
 
+// Limite de la calidad de video en kbps (0 = automatica, lo de siempre).
+int ajustes_calidad(void);
+// Lo cambia y guarda el archivo. 0 si se pudo guardar.
+int ajustes_poner_calidad(int kbps);
+
 // Intercambia A con B y X con Y del mando de Xbox (por posicion, como en Nintendo o como en Xbox). 0 = normal.
 int ajustes_intercambio_ab(void);
 int ajustes_poner_intercambio_ab(int v);

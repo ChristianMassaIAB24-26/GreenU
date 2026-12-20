@@ -185,33 +185,89 @@ def gs_headers(gs, p):
 
 # ---------------------------------------------------------------- titles
 
+def catalog_names(ids, market, lang):
+    """-> ({productId in lower case: title}, [(batch number, HTTP status, batch)] that failed)"""
+    names, failed = {}, []
+    for i in range(0, len(ids), 20):
+        chunk = [x for x in ids[i:i + 20] if x]
+        if not chunk:
+            continue
+        st, c = http("GET", "https://displaycatalog.mp.microsoft.com/v7.0/products?bigIds=" + ",".join(chunk) +
+                     f"&market={market}&languages={lang}&fieldsTemplate=Details")
+        if st >= 300 or not isinstance(c, dict):
+            failed.append((i // 20 + 1, st, chunk))
+            continue
+        for p in c.get("Products", []):
+            lp = p.get("LocalizedProperties") or [{}]
+            names[p.get("ProductId", "").lower()] = lp[0].get("ProductTitle", "")
+    return names, failed
+
+
+def titles_report(js, res, names, failed):
+    """What could make the list on the console incomplete: more pages, discarded titles, missing names."""
+    entitled = [r for r in res if r.get("details", {}).get("hasEntitlement")]
+    playable = [r for r in entitled if r.get("titleId")]   # the same count GreenU logs
+    print(f"\n[diag] {len(res)} en la respuesta: {len(playable)} jugables y {len(res) - len(entitled)} sin "
+          "hasEntitlement (los 'no' de la tabla; GreenU los descarta)")
+
+    extra = {k: v for k, v in js.items() if k != "results"}
+    print(f"[diag] otros campos de la respuesta (¿hay más páginas?): {'' if extra else 'ninguno'}")
+    for k, v in extra.items():
+        print(f"         {k} = {json.dumps(v, ensure_ascii=False)[:200]}")
+
+    no_tid = [r for r in res if not r.get("titleId")]
+    print(f"[diag] sin titleId (GreenU los descarta): {len(no_tid)}")
+    for r in no_tid:
+        d = r.get("details", {})
+        pid = d.get("productId") or ""
+        print(f"         {pid or '(sin productId)'} {names.get(pid.lower(), '')}")
+
+    print(f"[diag] grupos de nombres que fallaron (mercado MX): {len(failed)}")
+    for n, st, chunk in failed:
+        print(f"         grupo {n}: HTTP {st}, {len(chunk)} juegos")
+
+    unnamed = [r for r in playable if not names.get((r.get("details", {}).get("productId") or "").lower())]
+    print(f"[diag] jugables sin nombre: {len(unnamed)}")
+    if not unnamed:
+        return
+    ids = [r.get("details", {}).get("productId") or "" for r in unnamed]
+    us, us_failed = catalog_names([x for x in ids if x], "US", "en-US")
+    in_failed = {x for _, _, chunk in failed for x in chunk}
+    us_unknown = {x for _, _, chunk in us_failed for x in chunk}
+    for r, pid in zip(unnamed, ids):
+        name = us.get(pid.lower())
+        if not pid:
+            why = "la respuesta no trae productId"
+        elif pid in in_failed:
+            why = "falló su grupo en MX" + (f"; en US: {name}" if name else "")
+        elif name:
+            why = f"no está en MX, sí en US: {name}"
+        elif pid in us_unknown:
+            why = "no está en MX; la consulta a US falló"
+        else:
+            why = "no está en MX ni en US"
+        print(f"         {r['titleId']:<14} {pid or '-':<14} {why}")
+
+
 def cmd_titles(a):
     gs, host, _ = gssv_login()
     st, js = http("GET", host + "/v2/titles", headers=gs_headers(gs, PRESETS["720"]))
     need(st, js, "titles")
     res = js.get("results", [])
     ids = [r.get("details", {}).get("productId", "") for r in res]
-    names = {}
-    for i in range(0, len(ids), 20):
-        chunk = [x for x in ids[i:i + 20] if x]
-        if not chunk:
-            continue
-        st, c = http("GET", "https://displaycatalog.mp.microsoft.com/v7.0/products?bigIds=" + ",".join(chunk) +
-                     "&market=MX&languages=es-MX&fieldsTemplate=Details")
-        for p in (c or {}).get("Products", []) if st < 300 else []:
-            lp = p.get("LocalizedProperties") or [{}]
-            names[p.get("ProductId", "").lower()] = lp[0].get("ProductTitle", "")
+    names, failed = catalog_names(ids, "MX", "es-MX")
     rows = []
     for r in res:
         d = r.get("details", {})
         name = names.get(d.get("productId", "").lower(), "?")
         if a.buscar and a.buscar.lower() not in name.lower():
             continue
-        rows.append((name, r.get("titleId"), d.get("hasEntitlement"), ",".join(d.get("programs") or [])))
+        rows.append((name, r.get("titleId") or "",d.get("hasEntitlement"), ",".join(d.get("programs") or [])))
     rows.sort()
     for n, t, e, pr in rows:
         print(f"  {t:<14} {'ok ' if e else 'no '} {pr:<22} {n}")
     print(f"[titles] {len(rows)} de {len(res)} (ok = la cuenta puede jugarlo)")
+    titles_report(js, res, names, failed)
 
 
 # ---------------------------------------------------------------- SDP and ICE helpers
@@ -337,7 +393,10 @@ def hook_h264_dump(dump):
     aiortc_h264.H264Decoder.decode = decode
 
 
-async def cmd_test_async(a):
+async def cmd_test_async(a, reuse=None, keep=False):
+    """reuse: (session path, sign-in) of an existing session to connect to instead of asking for one; the sign-in
+    must be the same one, or xCloud answers SessionOwnedByAnotherInstance. keep: when it works, drop the connection
+    the way a network cut would (nothing is sent) and leave the session alive; returns what reuse needs."""
     from aiortc import RTCPeerConnection, RTCSessionDescription, RTCConfiguration, RTCIceServer
     from aiortc.rtcrtpreceiver import RTCRtpReceiver
 
@@ -355,7 +414,7 @@ async def cmd_test_async(a):
         p["alias"] = a.alias
     print(f"[test] preset {a.preset}: {p}")
 
-    gs, host, rt = await asyncio.to_thread(gssv_login)
+    gs, host, rt = reuse[1] if reuse else await asyncio.to_thread(gssv_login)
     H = gs_headers(gs, p)
 
     def call(method, path, body=None):
@@ -363,6 +422,11 @@ async def cmd_test_async(a):
 
     # leftover sessions from a crashed run hold the slot
     st, act = await asyncio.to_thread(call, "GET", "/v5/sessions/cloud/active")
+    if reuse:
+        print(f"[test] sesiones activas: {json.dumps(act)[:300]}")
+        act = []   # never delete the one being reconnected to
+    elif keep and (act if isinstance(act, list) else (act or {}).get("results")):
+        sys.exit("[ERROR] hay una sesión abierta (¿estás jugando?): ciérrala y vuelve a probar")
     for s in (act if isinstance(act, list) else (act or {}).get("results", []) if isinstance(act, dict) else []):
         path = isinstance(s, dict) and (s.get("sessionPath") or s.get("path"))
         if path:
@@ -374,18 +438,24 @@ async def cmd_test_async(a):
                          "enableTextToSpeech": False, "highContrast": 0, "locale": LOCALE, "useIceConnection": False,
                          "timezoneOffsetMinutes": -360, "sdkType": "web", "osName": p["os"]},
             "serverId": "", "fallbackRegionNames": []}
-    st, js = await asyncio.to_thread(call, "POST", "/v5/sessions/cloud/play", body)
-    need(st, js, "cloud/play")
-    sp = "/" + js["sessionPath"].lstrip("/")
+    if reuse:
+        sp = reuse[0]
+    else:
+        st, js = await asyncio.to_thread(call, "POST", "/v5/sessions/cloud/play", body)
+        need(st, js, "cloud/play")
+        sp = "/" + js["sessionPath"].lstrip("/")
     print(f"[test] sesión {sp}")
 
     pc = None
+    kept = False
     stats = {"frames": 0, "sizes": {}, "first": None, "last": None, "bytes0": None}
     try:
         connected, t0 = False, time.time()
         while True:
             st, s = await asyncio.to_thread(call, "GET", sp + "/state")
             state = (s or {}).get("state") if isinstance(s, dict) else None
+            if reuse and not state:
+                sys.exit(f"[reconnect] la sesión ya no sirve: GET /state -> HTTP {st}: {str(s)[:600]}")
             if state in ("Failed", "Error"):
                 sys.exit(f"[ERROR] estado {state}: {json.dumps(s)[:600]}")
             if state == "ReadyToConnect" and not connected:
@@ -568,13 +638,19 @@ async def cmd_test_async(a):
                 last_print, last_bytes, last_t = now, b, now
         for t in tasks:
             t.cancel()
+        kept = keep and stats["frames"] > 0
     finally:
         if pc:
+            if kept and pc.sctp:
+                async def nothing(data):
+                    pass
+                pc.sctp.transport.transport._send = nothing   # a cut: the server gets no goodbye
             await pc.close()
         if dump:
             dump.close()
-        await asyncio.to_thread(call, "DELETE", sp)
-        print("[test] sesión cerrada")
+        if not kept:
+            await asyncio.to_thread(call, "DELETE", sp)
+            print("[test] sesión cerrada")
 
     dur = (stats["last"] or 0) - (stats["first"] or 0)
     print("\n==== RESULTADO ====")
@@ -582,6 +658,24 @@ async def cmd_test_async(a):
           f"max-mbps={p['maxmbps']} alias={p['alias']} {p['kbps']} kbps")
     print(f"recibido: {stats['sizes'] or 'NADA'}; {stats['frames']} cuadros en {dur:.1f} s "
           f"({stats['frames'] / dur if dur > 0 else 0:.1f} fps)")
+    return (sp, (gs, host, rt)) if kept else None
+
+
+async def cmd_reconnect_async(a):
+    """Does xCloud accept a second connection to the same session after the first one just goes silent?"""
+    old = await cmd_test_async(a, keep=True)
+    if not old:
+        sys.exit("[ERROR] la primera conexión no recibió video: no se puede probar la reconexión")
+    print(f"\n[reconnect] corte simulado; reconectando en {a.gap} s", flush=True)
+    try:
+        for _ in range(a.gap // 10):   # the app cannot send keepalives during a cut
+            await asyncio.sleep(10)
+        await asyncio.sleep(a.gap % 10)
+    except BaseException:
+        sp, (gs, host, _) = old
+        http("DELETE", host + sp, headers=gs_headers(gs, PRESETS[a.preset]))
+        raise
+    await cmd_test_async(a, reuse=old)
 
 
 def main():
@@ -600,13 +694,15 @@ def main():
     for k in ("w", "h", "kbps", "maxfs", "maxmbps", "fps"):
         s.add_argument("--" + k, type=int)
     s.add_argument("--alias")
+    s.add_argument("--reconnect", action="store_true", help="simular un corte y volver a conectar a la sesión")
+    s.add_argument("--gap", type=int, default=20, help="segundos sin conexión antes de reconectar")
     a = ap.parse_args()
     if a.cmd == "login":
         cmd_login(a)
     elif a.cmd == "titles":
         cmd_titles(a)
     else:
-        asyncio.run(cmd_test_async(a))
+        asyncio.run(cmd_reconnect_async(a) if a.reconnect else cmd_test_async(a))
 
 
 if __name__ == "__main__":

@@ -4,15 +4,16 @@
 #   tools/rtc_pc/stream_prueba.exe stream.c y audio.c de la consola tal cual, con coreinit imitado (shim/) y AX
 #                                  imitado (audio_pc.c, graba un WAV); libopus de MSYS2 UCRT64 (estatica)
 #   tools/rtc_pc/prueba_imagen.exe imagen.c (caratulas): JPEG/PNG -> NV12 de 200x300 -> PPM para verla
+#   tools/rtc_pc/prueba_nombres.exe nombres.c: leer y escribir el archivo de nombres de los juegos
 # Correr con el bash de devkitPro o de MSYS2.
 set -e
 export PATH=/c/msys64/ucrt64/bin:$PATH
-R=/c/wiiu-projects/wup-GreenU
+R=$(cd "$(dirname "$0")/../.." && pwd) # la raiz del proyecto, este donde este
 G=$R/wiiu/greenu/source
 S=$G/rtc
 T=$R/tools/rtc_pc
 RTC="$S/stun.c $S/dtls.c $S/srtp.c $S/sctp.c $S/jitter.c $S/pc.c $S/xproto.c"
-LIBS="-L$R/wiiu/libs/pc/lib -lmbedtls -lmbedx509 -lmbedcrypto -lws2_32 -lbcrypt"
+LIBS="-L$R/wiiu/libs/pc/lib -lmbedtls -lmbedx509 -lmbedcrypto -lws2_32 -lbcrypt -lwinmm"
 OPC="-O2 -g -Wall -Wextra -Wno-unused-parameter -I$S -I$R/wiiu/libs/pc/include"
 gcc $OPC $RTC $T/plat_pc.c $T/prueba.c $LIBS -o $T/rtc_prueba.exe
 echo "listo: $T/rtc_prueba.exe"
@@ -21,3 +22,5 @@ gcc $OPC -I$T/shim -include $T/shim/shim.h -I$G $RTC $G/stream.c $G/audio.c $G/i
 echo "listo: $T/stream_prueba.exe"
 gcc -O2 -g -Wall -Wextra -Wno-unused-parameter -I$G $G/imagen.c $T/prueba_imagen.c -o $T/prueba_imagen.exe
 echo "listo: $T/prueba_imagen.exe"
+gcc -O2 -g -Wall -Wextra -Wno-unused-parameter -I$G $G/nombres.c $T/prueba_nombres.c -o $T/prueba_nombres.exe
+echo "listo: $T/prueba_nombres.exe"

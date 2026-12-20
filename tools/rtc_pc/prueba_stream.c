@@ -7,6 +7,9 @@
 // Escribe CARPETA/oferta.sdp, espera CARPETA/respuesta.sdp, guarda lo que sale de la cola en CARPETA/salida.h264 y
 // lo que "suena" (audio.c sobre el AX imitado de audio_pc.c, con el reloj desviado 'deriva' ppm) en
 // CARPETA/salida.wav.
+// Con PULSAR_NEXUS=1 en el entorno, ademas se pulsa el boton Xbox (XP_NEXUS) un segundo de cada cuatro: el par local
+// dice si le llego.
+// Red mala, por variables de entorno (ver plat_pc.c): RED_RTT_MS, RED_KBPS, RED_CORTE_MS, RED_CORTE_CADA_MS.
 #include "rtc/plat.h"
 #include "stream.h"
 
@@ -18,6 +21,14 @@
 extern const char *audio_pc_wav;
 extern double audio_pc_deriva;
 extern int plat_prueba_pausa_ms, plat_prueba_cada_ms;
+extern int plat_sim_rtt_ms, plat_sim_kbps, plat_sim_corte_ms, plat_sim_corte_cada_ms;
+extern uint32_t plat_sim_tirados_cola, plat_sim_tirados_corte;
+
+static int entorno(const char *nombre)
+{
+   const char *v = getenv(nombre);
+   return v ? atoi(v) : 0;
+}
 
 #define DECODIFICAR_US 8300 // H264DECExecute de un cuadro 720p de xCloud en la consola
 #define PRESUPUESTO_US 100000 // como DECODIFICAR_MAX_MS de main.c
@@ -63,6 +74,15 @@ int main(int argc, char **argv)
    if (plat_prueba_pausa_ms > 0) {
       plat_log("prueba: la red se detiene %d ms de cada %d desde los 5 s", plat_prueba_pausa_ms, plat_prueba_cada_ms);
    }
+   plat_sim_rtt_ms = entorno("RED_RTT_MS");
+   plat_sim_kbps = entorno("RED_KBPS");
+   plat_sim_corte_ms = entorno("RED_CORTE_MS");
+   plat_sim_corte_cada_ms = entorno("RED_CORTE_CADA_MS");
+   if (plat_sim_rtt_ms || plat_sim_kbps || plat_sim_corte_ms) {
+      plat_log("prueba: red simulada: ida y vuelta %d ms, bajada %d kbps (0 = sin limite), cortes de %d ms cada %d",
+               plat_sim_rtt_ms, plat_sim_kbps, plat_sim_corte_ms, plat_sim_corte_cada_ms);
+   }
+   int nexus = entorno("PULSAR_NEXUS");
    static char wav[512];
    snprintf(wav, sizeof(wav), "%s/salida.wav", dir);
    audio_pc_wav = wav;
@@ -131,6 +151,9 @@ int main(int argc, char **argv)
          m.botones = XP_A;
          m.lx = 12000;
       }
+      if (nexus && ((ahora - inicio) / 1000) % 4 == 2) {
+         m.botones |= XP_NEXUS;
+      }
       stream_mando(&m);
       StVibracion v;
       if (stream_tomar_vibracion(&v) && vibraciones++ < 3) {
@@ -177,10 +200,21 @@ int main(int argc, char **argv)
       esperar_hasta(plat_us() + 3700);
       esperar_hasta((plat_us() / VSYNC_US + 1) * VSYNC_US);
    }
+   // una congelacion que dura hasta el final tambien cuenta
+   uint64_t resto = ultimoTomado ? plat_ms() - ultimoTomado : 0;
+   if (resto > 250) {
+      huecoMax = resto > huecoMax ? resto : huecoMax;
+      congelados++;
+      msCongelado += resto;
+   }
    PcEstad s;
    uint32_t cola, desbordes;
    stream_estad(&s, &cola, &desbordes);
    stream_terminar();
+   if (plat_sim_rtt_ms || plat_sim_kbps || plat_sim_corte_ms) {
+      plat_log("prueba: la red simulada perdio %u paquetes por la cola y %u por cortes", plat_sim_tirados_cola,
+               plat_sim_tirados_corte);
+   }
    fclose(salida);
    int ok = cuadros > 0 && e != ST_TERMINO;
    plat_log("RESULTADO: %s. %u cuadros de la cola (%u IDR), primero a los %.1f s, desbordes %u, tirados %u, PLI %u, "

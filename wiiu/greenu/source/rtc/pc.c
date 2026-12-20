@@ -80,6 +80,9 @@ struct Pc
    int pedirClave, avisoConsent;
    char motivo[128]; // por que fallo o se cerro
    uint32_t tasaBps, azar;
+   uint64_t tRecibido;                             // lo ultimo que llego del servidor
+   uint32_t rttMs, perdidaPorMil;                  // medidas (ver PcEstad)
+   uint32_t maxExtAntes, huecosAntes;              // para la perdida por intervalo
    PcEstad estad;
    uint8_t buf[2048];
    uint8_t rtcp[256];
@@ -226,6 +229,9 @@ static void en_cuadro(void *ud, const uint8_t *au, int n, int clave, uint32_t ts
 {
    (void)ts;
    Pc *pc = ud;
+   if (clave) {
+      pc->pedirClave = 0; // el que se habia pedido ya llego
+   }
    if (pc->ev.video) {
       pc->ev.video(pc->ev.ud, au, n, clave);
    }
@@ -828,6 +834,10 @@ static void stun_entrante(Pc *pc, const PlatDir *de, const uint8_t *d, int n)
       return;
    }
    uint64_t ahora = plat_ms();
+   pc->tRecibido = ahora;
+   uint32_t ms = (uint32_t)(ahora - t->cuando);
+   ms = ms ? ms : 1; // 0 quiere decir "sin medir"
+   pc->rttMs = pc->rttMs ? (pc->rttMs * 3 + ms) / 4 : ms;
    if (t->tipo == 0) {
       pc->rem[t->remoto].exito = 1;
       if (pc->elegido < 0 && pc->estado == PC_ICE) {
@@ -908,6 +918,7 @@ static void rtp_entrante(Pc *pc, uint8_t *d, int n, uint64_t ahora)
       }
       return;
    }
+   pc->tRecibido = ahora;
    int pt = d[1] & 0x7F;
    uint32_t ssrc = rd32(d + 8);
    if (pt == pc->ptVideo) {
@@ -941,6 +952,7 @@ static void rtcp_entrante(Pc *pc, uint8_t *d, int n)
       pc->estad.srtcpMalos++;
       return;
    }
+   pc->tRecibido = plat_ms();
    int p = 0;
    while (p + 4 <= m) {
       int pt = d[p + 1];
@@ -970,6 +982,7 @@ static void procesar(Pc *pc, const PlatDir *de, uint8_t *d, int n, uint64_t ahor
       return; // DTLS y medios solo de direcciones del servidor
    }
    if (b >= 20 && b <= 63) {
+      pc->tRecibido = ahora;
       if (pc->dtls && pc->estado != PC_FALLO) {
          if (dtls_recibir(pc->dtls, d, n) < 0) {
             fallar(pc, "error de DTLS");
@@ -994,6 +1007,15 @@ static void mandar_rr(Pc *pc, uint64_t ahora)
    uint32_t perd = 0, maxExt = 0;
    uint8_t *b = pc->rtcp;
    int hay = pc->ssrcVideo && jitter_reporte(pc->jitter, &fr, &perd, &maxExt);
+   if (hay) {
+      JitterEstad j;
+      jitter_estad(pc->jitter, &j);
+      uint32_t esperados = pc->maxExtAntes ? maxExt - pc->maxExtAntes : 0;
+      uint32_t huecos = j.huecos - pc->huecosAntes;
+      pc->perdidaPorMil = !esperados ? 0 : huecos >= esperados ? 1000 : huecos * 1000 / esperados;
+      pc->maxExtAntes = maxExt;
+      pc->huecosAntes = j.huecos;
+   }
    b[0] = (uint8_t)(0x80 | (hay ? 1 : 0));
    b[1] = 201;
    wr16(b + 2, (uint16_t)(hay ? 7 : 1));
@@ -1100,6 +1122,9 @@ int pc_paso(Pc *pc, int esperaMs)
       }
    }
    if (pc->srtpListo && pc->estado != PC_FALLO) {
+      if (pc->rttMs) {
+         jitter_poner_rtt(pc->jitter, pc->rttMs);
+      }
       jitter_tiempo(pc->jitter, ahora);
       if (jitter_quiere_clave(pc->jitter)) {
          pc->pedirClave = 2; // por video perdido
@@ -1108,6 +1133,9 @@ int pc_paso(Pc *pc, int esperaMs)
          pc->tRr = ahora;
          mandar_rr(pc, ahora);
          mandar_remb(pc);
+      }
+      if (pc->pedirClave == 2 && !jitter_esperando_clave(pc->jitter)) {
+         pc->pedirClave = 0; // el IDR llego en la misma tanda en que se habia marcado la perdida
       }
       if (pc->pedirClave && pc->ssrcVideo && ahora - pc->tPli >= 1000) {
          int porPerdida = pc->pedirClave == 2;
@@ -1171,7 +1199,9 @@ void pc_estad(const Pc *pc, PcEstad *e)
    e->reintentos = j.reintentos;
    e->recuperados = j.recuperados;
    e->relleno = j.relleno;
-   e->rttMs = jitter_rtt(pc->jitter);
+   e->rttMs = pc->rttMs;
+   e->perdidaPorMil = pc->perdidaPorMil;
+   e->sinRecibirMs = pc->tRecibido ? (uint32_t)(plat_ms() - pc->tRecibido) : 0;
    e->sinLugar = j.sinLugar;
    e->ultimoTam = j.ultimoTam;
 }

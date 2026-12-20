@@ -194,7 +194,7 @@ int red_pedir(const char *metodo, const char *url, const char *cuerpo, const cha
    return red_pedir_en(RED_PRINCIPAL, metodo, url, cuerpo, tipo, cabeceras, r);
 }
 
-int red_pedir_en(int canal, const char *metodo, const char *url, const char *cuerpo, const char *tipo,
+static int pedir(int canal, long plazo, const char *metodo, const char *url, const char *cuerpo, const char *tipo,
                  const char *const *cabeceras, RedRespuesta *r)
 {
    memset(r, 0, sizeof(*r));
@@ -261,8 +261,8 @@ int red_pedir_en(int canal, const char *metodo, const char *url, const char *cue
       WHBLogPrint("red: este curl no deja ajustar mbedTLS (sin tolerancia de zona horaria)");
    }
    curl_easy_setopt(c, CURLOPT_IPRESOLVE, (long)CURL_IPRESOLVE_V4);
-   curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT, 15L);
-   curl_easy_setopt(c, CURLOPT_TIMEOUT, github ? 300L : 45L);
+   curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT, plazo < 15L ? plazo : 15L);
+   curl_easy_setopt(c, CURLOPT_TIMEOUT, github ? 300L : plazo);
    if (github) {
       curl_easy_setopt(c, CURLOPT_FOLLOWLOCATION, 1L);
       curl_easy_setopt(c, CURLOPT_MAXREDIRS, 5L);
@@ -310,6 +310,18 @@ int red_pedir_en(int canal, const char *metodo, const char *url, const char *cue
    }
    curl_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &r->estado);
    return 0;
+}
+
+int red_pedir_en(int canal, const char *metodo, const char *url, const char *cuerpo, const char *tipo,
+                 const char *const *cabeceras, RedRespuesta *r)
+{
+   return pedir(canal, 45L, metodo, url, cuerpo, tipo, cabeceras, r);
+}
+
+int red_pedir_plazo(long segundos, const char *metodo, const char *url, const char *cuerpo, const char *tipo,
+                    const char *const *cabeceras, RedRespuesta *r)
+{
+   return pedir(RED_PRINCIPAL, segundos, metodo, url, cuerpo, tipo, cabeceras, r);
 }
 
 void red_liberar(RedRespuesta *r)

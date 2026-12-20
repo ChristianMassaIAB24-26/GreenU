@@ -15,6 +15,7 @@
 
 static int sIdioma = -1;
 static int sRegion = RED_REGION_AUTOMATICA;
+static int sCalidad; // kbps; 0 = automatica
 static int sIntercambioAB, sIntercambioXY, sTactilGuia;
 
 void ajustes_cargar(void)
@@ -37,6 +38,9 @@ void ajustes_cargar(void)
       } else if (strcmp(l, "region") == 0) {
          int r = red_region_de_clave(v);
          sRegion = r >= 0 ? r : RED_REGION_AUTOMATICA;
+      } else if (strcmp(l, "calidad") == 0) {
+         int k = atoi(v);
+         sCalidad = k > 0 ? k : 0;
       } else if (strcmp(l, "intercambiar_ab") == 0) {
          sIntercambioAB = atoi(v) != 0;
       } else if (strcmp(l, "intercambiar_xy") == 0) {
@@ -69,6 +73,9 @@ static int guardar(void)
    if (sRegion != RED_REGION_AUTOMATICA) {
       fprintf(f, "region=%s\n", red_region_clave(sRegion));
    }
+   if (sCalidad > 0) {
+      fprintf(f, "calidad=%d\n", sCalidad);
+   }
    if (sIntercambioAB) {
       fprintf(f, "intercambiar_ab=1\n");
    }
@@ -99,6 +106,17 @@ int ajustes_region(void)
 int ajustes_poner_region(int r)
 {
    sRegion = r >= 0 && r < RED_REGIONES ? r : RED_REGION_AUTOMATICA;
+   return guardar();
+}
+
+int ajustes_calidad(void)
+{
+   return sCalidad;
+}
+
+int ajustes_poner_calidad(int kbps)
+{
+   sCalidad = kbps > 0 ? kbps : 0;
    return guardar();
 }
 

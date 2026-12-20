@@ -2,6 +2,7 @@
 
 #include "idioma.h"
 #include "json.h"
+#include "nombres.h"
 #include "plat_wiiu.h"
 #include "red.h"
 #include "stream.h"
@@ -75,6 +76,8 @@ static volatile int sPedido;
 static volatile int sSalir;
 static volatile int sDejar;   // el usuario quiere dejar de jugar (o cancelar mientras se prepara)
 static volatile int sEnJuego; // el hilo de red esta en jugar()
+static volatile int sQuiere[XC_LISTAS]; // las listas que el usuario pidio ver
+static volatile int sPedirTodos;        // "Actualizar la lista": no usar los nombres guardados en la SD
 static char sPedidoTitulo[48], sPedidoNombre[96]; // con sPedidoCasa, sPedidoTitulo es el serverId de la consola
 static volatile int sPedidoCasa;
 static XcInfo sInfo; // protegido por sMutex
@@ -88,15 +91,44 @@ static char *sGsTokenCasa;
 static char sBaseCasa[160];
 static int sCasa; // la partida de ahora es con una Xbox propia: gs_pedir usa el portal de xhome
 
-// Lista de juegos y de consolas mientras se arma (hilo de red).
+static int sConectado;     // hay sesion: se pueden cargar las listas
+static int sTokenRenovado[XC_LISTAS]; // ya se volvio a entrar porque esa lista dio el token por vencido (no insistir)
+
+// Lista de juegos y de consolas mientras se arma (hilo de red). Primero los que ya tienen nombre, en orden.
+enum // XcJuego.conNombre
+{
+   NOMBRE_FALTA, // hay que pedirlo (mientras, su titleId)
+   NOMBRE_VIEJO, // hay que pedirlo, pero hay uno guardado por si falla
+   NOMBRE_BIEN,
+   NOMBRE_NO_HAY, // no se pudo: se queda con su titleId
+};
 static XcJuego sJuegos[XC_MAX_JUEGOS];
-static int sNumJuegos;
+static int sNumJuegos, sJuegosListos;
+static int sIdiomaLista;    // el de los nombres que se estan cargando
+static int sNombresNuevos;  // se bajo alguno: hay que guardarlos
+static int sNombresPeticiones;
+static uint32_t sNombresMs;
 static XcConsola sConsolas[XC_MAX_CONSOLAS];
 static int sNumConsolas;
 
 uint64_t xc_ahora_ms(void)
 {
    return (uint64_t)OSTicksToMilliseconds(OSGetTime());
+}
+
+// Cuanto tarda cada paso del arranque (al registro): tools/udp_log.py en la PC.
+static uint64_t sMarcaInicio, sMarcaUltima;
+
+static void marca_empezar(void)
+{
+   sMarcaInicio = sMarcaUltima = xc_ahora_ms();
+}
+
+static void marca(const char *paso)
+{
+   uint64_t t = xc_ahora_ms();
+   WHBLogPrintf("arranque: %s: %u ms (van %u ms)", paso, (unsigned)(t - sMarcaUltima), (unsigned)(t - sMarcaInicio));
+   sMarcaUltima = t;
 }
 
 // ---------------------------------------------------------------- estado compartido
@@ -178,13 +210,65 @@ static void poner_listo(void)
 {
    OSLockMutex(&sMutex);
    sInfo.estado = XC_LISTO;
-   sInfo.numJuegos = sNumJuegos;
-   memcpy(sInfo.juegos, sJuegos, sizeof(XcJuego) * (size_t)sNumJuegos);
-   sInfo.numConsolas = sNumConsolas;
-   memcpy(sInfo.consolas, sConsolas, sizeof(XcConsola) * (size_t)sNumConsolas);
    sInfo.version++;
    OSUnlockMutex(&sMutex);
-   WHBLogPrintf("xcloud: listo, %d juegos y %d consolas", sNumJuegos, sNumConsolas);
+   marca("menu listo");
+}
+
+static XcEstado estado_ahora(void)
+{
+   OSLockMutex(&sMutex);
+   XcEstado e = sInfo.estado;
+   OSUnlockMutex(&sMutex);
+   return e;
+}
+
+// Como va la carga de una lista; con 'que', fallo (y por que).
+static void poner_carga(XcLista lista, XcCarga carga, const char *que, const char *detalle)
+{
+   OSLockMutex(&sMutex);
+   char *fallo = lista == XC_JUEGOS ? sInfo.falloJuegos : sInfo.falloConsolas;
+   *(lista == XC_JUEGOS ? &sInfo.cargaJuegos : &sInfo.cargaConsolas) = carga;
+   fallo[0] = 0;
+   if (que) {
+      snprintf(fallo, sizeof(sInfo.falloJuegos), "%s: %s", T(que), detalle);
+   }
+   sInfo.version++;
+   OSUnlockMutex(&sMutex);
+   if (que) {
+      WHBLogPrintf("xcloud: %s: %s", que, detalle);
+   }
+}
+
+static int por_nombre(const void *a, const void *b);
+
+// Pasa a la pantalla los juegos que ya tienen nombre.
+static void publicar_juegos(void)
+{
+   qsort(sJuegos, (size_t)sNumJuegos, sizeof(XcJuego), por_nombre);
+   sJuegosListos = 0;
+   while (sJuegosListos < sNumJuegos && sJuegos[sJuegosListos].conNombre >= NOMBRE_BIEN) {
+      sJuegosListos++;
+   }
+   OSLockMutex(&sMutex);
+   sInfo.cargaJuegos = sJuegosListos < sNumJuegos ? XC_CARGANDO : XC_CARGADA;
+   sInfo.juegosTotal = sNumJuegos;
+   sInfo.numJuegos = sJuegosListos;
+   memcpy(sInfo.juegos, sJuegos, sizeof(XcJuego) * (size_t)sJuegosListos);
+   sInfo.versionListas++;
+   sInfo.version++;
+   OSUnlockMutex(&sMutex);
+}
+
+static void publicar_consolas(void)
+{
+   OSLockMutex(&sMutex);
+   sInfo.cargaConsolas = XC_CARGADA;
+   sInfo.numConsolas = sNumConsolas;
+   memcpy(sInfo.consolas, sConsolas, sizeof(XcConsola) * (size_t)sNumConsolas);
+   sInfo.versionListas++;
+   sInfo.version++;
+   OSUnlockMutex(&sMutex);
 }
 
 void xc_info(XcInfo *info)
@@ -672,6 +756,7 @@ static int xbox_y_portal(const char *acceso)
    }
    char *userToken = strdup(ut);
    json_liberar(u);
+   marca("Xbox Live");
 
    // 2. permiso para el portal de juego en la nube (y el gamertag, para mostrarlo)
    poner_paso("Pidiendo permiso para Xbox Cloud Gaming...");
@@ -685,10 +770,12 @@ static int xbox_y_portal(const char *acceso)
       poner_cuenta(gamertag, NULL);
    }
    free(userToken);
+   marca("permisos (XSTS)");
 
    // 3. el portal: token de juego y la region que nos toca (y el de juego a distancia, si la cuenta tiene Xbox)
    poner_paso("Conectando con Xbox Cloud Gaming...");
    portal_casa(tokGssv);
+   marca("portal de juego a distancia");
    q = comillas(tokGssv);
    free(tokGssv);
    cuerpo = armar("{\"token\":%s,\"offeringId\":\"xgpuweb\"}", q);
@@ -701,6 +788,7 @@ static int xbox_y_portal(const char *acceso)
    Json *g = NULL;
    ok = pedir_json("Xbox Cloud Gaming no dejó entrar", "POST", URL_GSSV, cuerpo, T_JSON, cabG, &g);
    free(cuerpo);
+   marca("portal de la nube");
    if (ok != 0) {
       pista_region(1);
       return -2;
@@ -758,36 +846,124 @@ static const char *elegir_imagen(Json *imagenes)
 
 static int por_nombre(const void *a, const void *b)
 {
-   return strcasecmp(((const XcJuego *)a)->nombre, ((const XcJuego *)b)->nombre);
+   const XcJuego *x = a, *y = b;
+   int faltaX = x->conNombre < NOMBRE_BIEN, faltaY = y->conNombre < NOMBRE_BIEN;
+   return faltaX != faltaY ? faltaX - faltaY : strcasecmp(x->nombre, y->nombre);
 }
 
-static void poner_nombres(void)
+static void ruta_nombres(char *r, size_t n)
 {
-   for (int i = 0; i < sNumJuegos; i += 20) {
-      char ids[20 * 24 + 1];
-      ids[0] = 0;
-      for (int k = i; k < sNumJuegos && k < i + 20; k++) {
-         if (!sJuegos[k].productId[0]) {
-            continue;
+   snprintf(r, n, "%s/nombres-%s.txt", CARPETA, idioma_clave(sIdiomaLista));
+}
+
+static void poner_nombre(const char *pid, const char *nombre, const char *imagen, int como)
+{
+   for (int k = 0; k < sNumJuegos; k++) {
+      if (sJuegos[k].conNombre < NOMBRE_BIEN && strcasecmp(sJuegos[k].productId, pid) == 0) {
+         snprintf(sJuegos[k].nombre, sizeof(sJuegos[k].nombre), "%s", nombre);
+         if (imagen && strlen(imagen) < sizeof(sJuegos[k].imagen)) {
+            snprintf(sJuegos[k].imagen, sizeof(sJuegos[k].imagen), "%s", imagen);
          }
-         if (ids[0]) {
-            strcat(ids, ",");
+         sJuegos[k].conNombre = (uint8_t)como;
+      }
+   }
+}
+
+static void nombre_guardado(const char *pid, const char *nombre, const char *imagen)
+{
+   poner_nombre(pid, nombre, imagen, NOMBRE_BIEN);
+}
+
+static void nombre_guardado_viejo(const char *pid, const char *nombre, const char *imagen)
+{
+   poner_nombre(pid, nombre, imagen, NOMBRE_VIEJO);
+}
+
+static void guardar_nombres(void)
+{
+   char ruta[128];
+   ruta_nombres(ruta, sizeof(ruta));
+   mkdir(CARPETA, 0777);
+   NombresSalida s;
+   int n = 0;
+   if (nombres_empezar(&s, ruta) == 0) {
+      for (int k = 0; k < sNumJuegos; k++) {
+         if (sJuegos[k].conNombre == NOMBRE_BIEN) {
+            nombres_agregar(&s, sJuegos[k].productId, sJuegos[k].nombre, sJuegos[k].imagen);
+            n++;
          }
-         strcat(ids, sJuegos[k].productId);
       }
-      if (!ids[0]) {
-         continue;
+      if (nombres_terminar(&s) == 0) {
+         WHBLogPrintf("xcloud: %d nombres guardados en la SD (%s)", n, idioma_clave(sIdiomaLista));
+         return;
       }
-      char *url = armar("%s?bigIds=%s&market=" MERCADO "&languages=%s&fieldsTemplate=Details", URL_CATALOGO,
-                        ids, idioma_locale());
-      RedRespuesta r;
-      int ok = red_pedir("GET", url, NULL, NULL, NULL, &r);
+   }
+   WHBLogPrint("xcloud: no se pudieron guardar los nombres en la SD");
+}
+
+// Ya estan todos los nombres.
+static void juegos_listos(void)
+{
+   if (sNombresNuevos) {
+      guardar_nombres();
+   }
+   int conImagen = 0;
+   const char *ejemplo = "-";
+   for (int k = 0; k < sNumJuegos; k++) {
+      if (sJuegos[k].imagen[0]) {
+         ejemplo = conImagen++ ? ejemplo : sJuegos[k].imagen;
+      }
+   }
+   WHBLogPrintf("xcloud: %d juegos, %d con caratula (nombres en %s; por ejemplo %.100s)", sNumJuegos, conImagen,
+                idioma_clave(sIdiomaLista), ejemplo);
+   WHBLogPrintf("carga: nombres de los juegos: %d peticiones, %u ms", sNombresPeticiones, (unsigned)sNombresMs);
+}
+
+// Pide los siguientes 20 nombres que faltan (una peticion) y los pasa a la pantalla. Si mientras tanto llega un pedido
+// (jugar, otra region...) y la peticion falla, se deja para despues.
+static void cargar_nombres(void)
+{
+   int hasta = sJuegosListos + 20 < sNumJuegos ? sJuegosListos + 20 : sNumJuegos;
+   char ids[20 * 24 + 1];
+   ids[0] = 0;
+   for (int k = sJuegosListos; k < hasta; k++) {
+      if (ids[0]) {
+         strcat(ids, ",");
+      }
+      strcat(ids, sJuegos[k].productId);
+   }
+   char *url = armar("%s?bigIds=%s&market=" MERCADO "&languages=%s&fieldsTemplate=Details", URL_CATALOGO,
+                     ids, idioma_locale());
+   if (!url || idioma_actual() != sIdiomaLista) { // lo acaban de cambiar en Opciones: se va a cargar todo otra vez
       free(url);
-      if (ok != 0 || r.estado != 200) {
-         WHBLogPrintf("xcloud: nombres: HTTP %ld %s", r.estado, r.error);
-         red_liberar(&r);
-         continue; // se quedan con su productId
+      return;
+   }
+   uint64_t t0 = xc_ahora_ms();
+   RedRespuesta r;
+   int bien = 0;
+   for (int intento = 1; intento <= 3 && !bien; intento++) {
+      for (int i = 0; intento > 1 && i < 10; i++) {
+         if (sPedido != PEDIDO_NADA || esperar_ms(100)) {
+            free(url);
+            return;
+         }
       }
+      int ok = red_pedir("GET", url, NULL, NULL, NULL, &r);
+      sNombresPeticiones++;
+      bien = ok == 0 && r.estado == 200;
+      if (!bien) {
+         WHBLogPrintf("xcloud: nombres (intento %d de 3): HTTP %ld %s", intento, r.estado, r.error);
+         red_liberar(&r);
+      }
+   }
+   free(url);
+   if (sSalir) {
+      if (bien) {
+         red_liberar(&r);
+      }
+      return;
+   }
+   if (bien) {
       Json *c = json_leer(r.cuerpo);
       red_liberar(&r);
       Json *productos = json_campo(c, "Products");
@@ -796,68 +972,92 @@ static void poner_nombres(void)
          const char *pid = json_texto(prod, "ProductId");
          Json *loc = json_elemento(json_campo(prod, "LocalizedProperties"), 0);
          const char *titulo = json_texto(loc, "ProductTitle");
-         const char *imagen = elegir_imagen(json_campo(loc, "Images"));
-         if (!pid || !titulo) {
-            continue;
-         }
-         for (int k = 0; k < sNumJuegos; k++) {
-            if (strcasecmp(sJuegos[k].productId, pid) == 0) {
-               snprintf(sJuegos[k].nombre, sizeof(sJuegos[k].nombre), "%s", titulo);
-               if (imagen && strlen(imagen) < sizeof(sJuegos[k].imagen)) {
-                  snprintf(sJuegos[k].imagen, sizeof(sJuegos[k].imagen), "%s", imagen);
-               }
-            }
+         if (pid && titulo) {
+            poner_nombre(pid, titulo, elegir_imagen(json_campo(loc, "Images")), NOMBRE_BIEN);
+            sNombresNuevos = 1;
          }
       }
       json_liberar(c);
    }
+   // los que no llegaron se quedan con el nombre guardado o con su titleId
+   for (int k = sJuegosListos; k < hasta; k++) {
+      if (sJuegos[k].conNombre < NOMBRE_BIEN) {
+         sJuegos[k].conNombre = sJuegos[k].conNombre == NOMBRE_VIEJO ? NOMBRE_BIEN : NOMBRE_NO_HAY;
+      }
+   }
+   sNombresMs += (uint32_t)(xc_ahora_ms() - t0);
+   publicar_juegos();
+   if (sJuegosListos == sNumJuegos) {
+      juegos_listos();
+   }
 }
 
-static int cargar_catalogo(void)
+// Pide la lista de juegos (sin nombres: se completan con los guardados en la SD, y los que falten los va pidiendo
+// cargar_nombres). Devuelve 1 si el token de juego ya vencio.
+static int cargar_titulos(void)
 {
-   poner_paso("Buscando tus juegos...");
+   uint64_t t0 = xc_ahora_ms();
+   sNumJuegos = sJuegosListos = 0;
+   sNombresNuevos = sNombresPeticiones = 0;
+   sNombresMs = 0;
+   sIdiomaLista = idioma_actual();
+   poner_carga(XC_JUEGOS, XC_CARGANDO, NULL, NULL);
+   WHBLogPrint("xcloud: Buscando tus juegos...");
    char *aut = armar("Authorization: Bearer %s", sGsToken);
    char *url = armar("%s/v2/titles", sBase);
    const char *cab[] = {"Accept: application/json", "X-Gssv-Client: XboxComBrowser", INFO_DISPOSITIVO, aut, NULL};
-   Json *t = NULL;
-   int ok = pedir_json("No se pudo leer la lista de juegos", "GET", url, NULL, NULL, cab, &t);
+   RedRespuesta r;
+   int ok = red_pedir("GET", url, NULL, NULL, cab, &r);
    free(url);
    free(aut);
-   if (ok != 0) {
-      return -1;
+   Json *t = ok == 0 && r.estado == 200 ? json_leer(r.cuerpo) : NULL;
+   if (!t) {
+      char d[320];
+      detalle_de(d, sizeof(d), &r);
+      int vencido = r.estado == 401;
+      red_liberar(&r);
+      poner_carga(XC_JUEGOS, XC_CARGA_FALLO, "No se pudo leer la lista de juegos", d);
+      return vencido;
    }
+   red_liberar(&r);
+   sTokenRenovado[XC_JUEGOS] = 0;
    Json *res = json_campo(t, "results");
    int total = json_cuantos(res);
-   sNumJuegos = 0;
-   for (int i = 0; i < total && sNumJuegos < XC_MAX_JUEGOS; i++) {
+   int fuera = 0; // jugables que no cupieron
+   for (int i = 0; i < total; i++) {
       Json *it = json_elemento(res, i);
       Json *det = json_campo(it, "details");
       const char *tid = json_texto(it, "titleId");
       if (!tid || !json_verdad(det, "hasEntitlement")) {
          continue; // solo los que esta cuenta puede jugar
       }
+      if (sNumJuegos >= XC_MAX_JUEGOS) {
+         fuera++;
+         continue;
+      }
       XcJuego *jg = &sJuegos[sNumJuegos++];
       memset(jg, 0, sizeof(*jg));
       snprintf(jg->titleId, sizeof(jg->titleId), "%s", tid);
       const char *pid = json_texto(det, "productId");
       snprintf(jg->productId, sizeof(jg->productId), "%s", pid ? pid : "");
-      snprintf(jg->nombre, sizeof(jg->nombre), "%s", pid && *pid ? pid : tid);
+      snprintf(jg->nombre, sizeof(jg->nombre), "%s", tid); // hasta que llegue su nombre del catalogo
+      jg->conNombre = jg->productId[0] ? NOMBRE_FALTA : NOMBRE_NO_HAY;
    }
    json_liberar(t);
    WHBLogPrintf("xcloud: %d titulos en la nube, %d jugables con esta cuenta", total, sNumJuegos);
-   if (sNumJuegos > 0) {
-      poner_paso("Leyendo los nombres de tus juegos...");
-      poner_nombres();
-      qsort(sJuegos, (size_t)sNumJuegos, sizeof(XcJuego), por_nombre);
-      int conImagen = 0;
-      const char *ejemplo = "-";
-      for (int k = 0; k < sNumJuegos; k++) {
-         if (sJuegos[k].imagen[0]) {
-            ejemplo = conImagen++ ? ejemplo : sJuegos[k].imagen;
-         }
-      }
-      WHBLogPrintf("xcloud: %d de %d con caratula (nombres en %s; por ejemplo %.100s)", conImagen, sNumJuegos,
-                   idioma_locale(), ejemplo);
+   if (fuera > 0) {
+      WHBLogPrintf("xcloud: %d jugables no caben en la lista (maximo %d)", fuera, XC_MAX_JUEGOS);
+   }
+   int todos = sPedirTodos;
+   sPedirTodos = 0;
+   char ruta[128];
+   ruta_nombres(ruta, sizeof(ruta));
+   int guardados = nombres_leer(ruta, todos ? nombre_guardado_viejo : nombre_guardado);
+   publicar_juegos();
+   WHBLogPrintf("carga: lista de juegos: %u ms; %d nombres en la SD, faltan %d%s", (unsigned)(xc_ahora_ms() - t0),
+                guardados, sNumJuegos - sJuegosListos, todos ? " (se piden todos)" : "");
+   if (sJuegosListos == sNumJuegos) {
+      juegos_listos();
    }
    return 0;
 }
@@ -865,14 +1065,17 @@ static int cargar_catalogo(void)
 // ---------------------------------------------------------------- consolas (juego a distancia)
 
 // Las Xbox de la cuenta con las funciones remotas activadas (GET /v6/servers/home, como green-nx:
-// src/core/catalog.cpp). No es un error que falle: la lista queda vacia y solo se ve la nube.
-static void cargar_consolas(void)
+// src/core/catalog.cpp). No es un error que falle: los juegos en la nube no dependen de esto. Devuelve 1 si el token
+// de juego ya vencio.
+static int cargar_consolas(void)
 {
+   uint64_t t0 = xc_ahora_ms();
    sNumConsolas = 0;
    if (!sGsTokenCasa || !sBaseCasa[0]) {
-      return;
+      publicar_consolas();
+      return 0;
    }
-   poner_paso("Buscando tus consolas...");
+   poner_carga(XC_CONSOLAS, XC_CARGANDO, NULL, NULL);
    char *aut = armar("Authorization: Bearer %s", sGsTokenCasa);
    char *url = armar("%s/v6/servers/home", sBaseCasa);
    const char *cab[] = {"Accept: application/json", "X-Gssv-Client: XboxComBrowser", INFO_DISPOSITIVO, aut, NULL};
@@ -883,10 +1086,12 @@ static void cargar_consolas(void)
    if (ok != 0 || r.estado != 200) {
       char d[320];
       detalle_de(d, sizeof(d), &r);
-      WHBLogPrintf("xcloud: no se pudo leer la lista de consolas (%s)", d);
+      int vencido = r.estado == 401;
       red_liberar(&r);
-      return;
+      poner_carga(XC_CONSOLAS, XC_CARGA_FALLO, "No se pudo leer la lista de consolas", d);
+      return vencido;
    }
+   sTokenRenovado[XC_CONSOLAS] = 0;
    Json *j = json_leer(r.cuerpo);
    red_liberar(&r);
    Json *res = json_campo(j, "results");
@@ -911,20 +1116,28 @@ static void cargar_consolas(void)
       snprintf(c->estado, sizeof(c->estado), "%s", estado ? estado : "");
       WHBLogPrintf("xcloud: consola \"%s\" [%s] %s", c->nombre, c->tipo, c->estado);
    }
-   WHBLogPrintf("xcloud: %d consolas para jugar a distancia", sNumConsolas);
    json_liberar(j);
+   publicar_consolas();
+   WHBLogPrintf("carga: %d consolas para jugar a distancia: %u ms", sNumConsolas, (unsigned)(xc_ahora_ms() - t0));
+   return 0;
 }
 
 // ---------------------------------------------------------------- el trabajo completo
 
+// Inicia sesion y deja listo el menu. Las listas se cargan despues (cargar_algo), la que el usuario haya elegido.
 static void conectar(void)
 {
+   sConectado = 0;
    OSLockMutex(&sMutex);
-   sInfo.numJuegos = sInfo.numConsolas = 0;
+   sInfo.numJuegos = sInfo.numConsolas = sInfo.juegosTotal = 0;
+   sInfo.cargaJuegos = sInfo.cargaConsolas = XC_SIN_CARGAR;
+   sInfo.falloJuegos[0] = sInfo.falloConsolas[0] = 0;
+   sInfo.versionListas++;
    sInfo.gamertag[0] = sInfo.region[0] = sInfo.error[0] = sInfo.detalle[0] = sInfo.nube[0] = 0;
    sInfo.version++;
    OSUnlockMutex(&sMutex);
-   sNumJuegos = sNumConsolas = 0;
+   sNumJuegos = sJuegosListos = sNumConsolas = 0;
+   marca_empezar();
 
    char *acceso = NULL;
    if (!sRefresh) {
@@ -943,6 +1156,7 @@ static void conectar(void)
    if (!acceso && msa_codigo(&acceso) != 0) {
       return;
    }
+   marca("cuenta de Microsoft");
    int ok = xbox_y_portal(acceso);
    free(acceso);
    if (ok == -2 && sGsTokenCasa) {
@@ -955,6 +1169,7 @@ static void conectar(void)
       snprintf(detalle, sizeof(detalle), "%s", sInfo.detalle);
       OSUnlockMutex(&sMutex);
       WHBLogPrint("xcloud: sin la nube; se buscan las consolas para jugar a distancia");
+      poner_paso("Buscando tus consolas...");
       cargar_consolas();
       if (sNumConsolas == 0) {
          poner_error(error, detalle);
@@ -962,15 +1177,55 @@ static void conectar(void)
       }
       OSLockMutex(&sMutex);
       snprintf(sInfo.nube, sizeof(sInfo.nube), "%s: %s", error, detalle);
+      sInfo.cargaJuegos = XC_CARGA_FALLO;
       OSUnlockMutex(&sMutex);
+      sConectado = 1;
       poner_listo();
       return;
    }
-   if (ok != 0 || cargar_catalogo() != 0) {
+   if (ok != 0) {
       return;
    }
-   cargar_consolas();
+   sConectado = 1;
    poner_listo();
+}
+
+// Un pedazo (una peticion) de las listas que el usuario pidio ver. Entre pedazo y pedazo el hilo atiende los pedidos:
+// asi se puede empezar a jugar a media carga, y al terminar la partida sigue donde iba. 0 si no habia nada que hacer.
+static int cargar_algo(void)
+{
+   OSLockMutex(&sMutex);
+   XcEstado estado = sInfo.estado;
+   XcCarga juegos = sInfo.cargaJuegos, consolas = sInfo.cargaConsolas;
+   OSUnlockMutex(&sMutex);
+   if (!sConectado || (estado != XC_LISTO && estado != XC_FIN_JUEGO)) {
+      return 0;
+   }
+   int vencido = 0;
+   XcLista lista = XC_JUEGOS;
+   if (sQuiere[XC_CONSOLAS] && consolas == XC_SIN_CARGAR) {
+      lista = XC_CONSOLAS;
+      vencido = cargar_consolas();
+   } else if (sQuiere[XC_JUEGOS] && juegos == XC_SIN_CARGAR) {
+      if (!sGsToken) { // el portal de la nube no habia dejado entrar: se prueba otra vez
+         if (estado != XC_LISTO) {
+            return 0;
+         }
+         conectar();
+         return 1;
+      }
+      vencido = cargar_titulos();
+   } else if (sQuiere[XC_JUEGOS] && juegos == XC_CARGANDO && idioma_actual() == sIdiomaLista) {
+      cargar_nombres();
+   } else {
+      return 0;
+   }
+   if (vencido && !sTokenRenovado[lista] && sPedido == PEDIDO_NADA && estado_ahora() == XC_LISTO) {
+      WHBLogPrint("xcloud: el token de juego vencio; entrando otra vez");
+      sTokenRenovado[lista] = 1;
+      conectar();
+   }
+   return 1;
 }
 
 // ---------------------------------------------------------------- jugar (sesion en la nube + transmision)
@@ -1022,16 +1277,21 @@ static int esperar_juego(uint32_t ms)
 
 // Peticion al portal de la region (sBase + ruta) con el token de juego; en una partida con una Xbox propia, al de
 // juego a distancia.
-static int gs_pedir(const char *metodo, const char *ruta, const char *cuerpo, RedRespuesta *r)
+static int gs_pedir_plazo(long segundos, const char *metodo, const char *ruta, const char *cuerpo, RedRespuesta *r)
 {
    const char *tok = sCasa ? sGsTokenCasa : sGsToken;
    char *url = armar("%s%s", sCasa ? sBaseCasa : sBase, ruta);
    char *aut = armar("Authorization: Bearer %s", tok ? tok : "");
    const char *cab[] = {"Accept: application/json", "X-Gssv-Client: XboxComBrowser", INFO_DISPOSITIVO, aut, NULL};
-   int ok = red_pedir(metodo, url, cuerpo, T_JSON, cab, r);
+   int ok = red_pedir_plazo(segundos, metodo, url, cuerpo, T_JSON, cab, r);
    free(url);
    free(aut);
    return ok;
+}
+
+static int gs_pedir(const char *metodo, const char *ruta, const char *cuerpo, RedRespuesta *r)
+{
+   return gs_pedir_plazo(45, metodo, ruta, cuerpo, r);
 }
 
 static void gs_fallo(const char *que, const RedRespuesta *r)
@@ -1472,6 +1732,43 @@ static int sesion_con_reintentos(char *sp, size_t nsp)
    }
 }
 
+#define RECONECTAR_MS 90000 // cuanto se insiste en volver a la sesion despues de un corte
+
+// Vuelve a conectar el video a la sesion que sigue en la nube (xCloud lo admite si lo pide el mismo token de juego).
+// 0 = otra vez transmitiendo; -1 = no se pudo (o se dejo); -2 = fallo y el motivo ya esta en pantalla.
+static int reconectar(const char *sp)
+{
+   juego_paso("Se cortó la red. Reconectando...");
+   stream_terminar();
+   char ruta[300];
+   snprintf(ruta, sizeof(ruta), "%s/state", sp);
+   uint64_t t0 = xc_ahora_ms();
+   while (!dejar() && xc_ahora_ms() - t0 < RECONECTAR_MS) {
+      RedRespuesta r;
+      int ok = gs_pedir_plazo(5, "GET", ruta, NULL, &r);
+      long http = r.estado;
+      Json *j = ok == 0 && http == 200 ? json_leer(r.cuerpo) : NULL;
+      const char *st = json_texto(j, "state");
+      int lista = st && strcmp(st, "Provisioned") == 0;
+      int perdida = st && !lista;
+      json_liberar(j);
+      red_liberar(&r);
+      if (lista) {
+         WHBLogPrint("juego: la sesion sigue viva; conectando otra vez");
+         if (conectar_video(sp) == 0) {
+            return 0;
+         }
+         return dejar() ? -1 : -2;
+      }
+      if (perdida || (ok == 0 && http >= 400 && http < 500)) {
+         WHBLogPrintf("juego: la sesion ya no sirve (HTTP %ld)", http);
+         break;
+      }
+      esperar_juego(3000); // todavia sin red
+   }
+   return -1;
+}
+
 static void jugar(void)
 {
    sEnJuego = 1;
@@ -1498,16 +1795,34 @@ static void jugar(void)
       char ruta[300];
       snprintf(ruta, sizeof(ruta), "%s/keepalive", sp);
       uint64_t ultimoKeepalive = xc_ahora_ms();
-      int jugando = 0;
+      int jugando = 0, huboVideo = 0, sinVideo = 0;
       while (!dejar()) {
          char motivo[160];
          StEstado e = stream_estado(motivo, sizeof(motivo));
          if (e == ST_JUGANDO && !jugando) {
-            jugando = 1;
+            jugando = huboVideo = 1;
+            sinVideo = 0;
             juego_estado(XC_JUGANDO);
             WHBLogPrint("juego: llego el video");
          }
          if (e == ST_TERMINO) {
+            // si ya se estaba jugando y no fue el servidor quien cerro, se intenta volver (hasta 3 veces seguidas)
+            if (huboVideo && !stream_cerro_servidor() && sinVideo++ < 3) {
+               WHBLogPrintf("juego: se corto: %s", motivo);
+               int rc = reconectar(sp);
+               if (rc == 0) {
+                  jugando = 0;
+                  ultimoKeepalive = xc_ahora_ms();
+                  continue;
+               }
+               if (rc == -2) {
+                  fallo = 1;
+                  break;
+               }
+               if (dejar()) {
+                  break;
+               }
+            }
             juego_fin(jugando ? "Terminó la partida" : "No se pudo conectar el video", motivo);
             fallo = 1;
             break;
@@ -1515,7 +1830,7 @@ static void jugar(void)
          if (xc_ahora_ms() - ultimoKeepalive >= 15000) {
             ultimoKeepalive = xc_ahora_ms();
             RedRespuesta r;
-            if (gs_pedir("POST", ruta, NULL, &r) != 0 || r.estado < 200 || r.estado >= 300) {
+            if (gs_pedir_plazo(5, "POST", ruta, NULL, &r) != 0 || r.estado < 200 || r.estado >= 300) {
                WHBLogPrintf("juego: keepalive: HTTP %ld %s", r.estado, r.error);
             }
             red_liberar(&r);
@@ -1529,7 +1844,7 @@ static void jugar(void)
    stream_terminar();
    if (sp[0]) {
       RedRespuesta r;
-      gs_pedir("DELETE", sp, NULL, &r);
+      gs_pedir_plazo(10, "DELETE", sp, NULL, &r);
       WHBLogPrintf("juego: sesion cerrada (HTTP %ld)", r.estado);
       red_liberar(&r);
    }
@@ -1546,8 +1861,10 @@ static int hilo(int argc, void *argv)
    (void)argc;
    (void)argv;
    while (!sSalir) {
+      OSLockMutex(&sMutex);
       int p = sPedido;
       sPedido = PEDIDO_NADA;
+      OSUnlockMutex(&sMutex);
       if (p == PEDIDO_JUGAR) {
          jugar();
       } else if (p == PEDIDO_CONECTAR) {
@@ -1560,7 +1877,7 @@ static int hilo(int argc, void *argv)
          sGsToken = sGsTokenCasa = NULL;
          sBaseCasa[0] = 0;
          conectar();
-      } else {
+      } else if (!cargar_algo()) {
          OSSleepTicks(OSMillisecondsToTicks(50));
       }
    }
@@ -1588,20 +1905,55 @@ int xc_iniciar(void)
    return 0;
 }
 
+// El estado cambia aqui mismo: el hilo puede estar a media peticion de la lista, y mientras tanto no se debe poder
+// pedir otra cosa.
+static void pedir_conexion(int pedido)
+{
+   OSLockMutex(&sMutex);
+   sPedido = pedido;
+   sInfo.estado = XC_TRABAJANDO;
+   snprintf(sInfo.paso, sizeof(sInfo.paso), "%s", T("Preparando..."));
+   sInfo.version++;
+   OSUnlockMutex(&sMutex);
+}
+
 void xc_conectar(void)
 {
-   sPedido = PEDIDO_CONECTAR;
+   pedir_conexion(PEDIDO_CONECTAR);
+}
+
+void xc_actualizar(void)
+{
+   sPedirTodos = 1;
+   pedir_conexion(PEDIDO_CONECTAR);
 }
 
 void xc_cerrar_sesion(void)
 {
-   sPedido = PEDIDO_CERRAR;
+   sQuiere[XC_JUEGOS] = sQuiere[XC_CONSOLAS] = 0;
+   pedir_conexion(PEDIDO_CERRAR);
 }
 
-void xc_jugar(int indice)
+void xc_cargar(XcLista lista, int reintentar)
 {
    OSLockMutex(&sMutex);
-   if (sInfo.estado != XC_LISTO || indice < 0 || indice >= sInfo.numJuegos) {
+   XcCarga *carga = lista == XC_JUEGOS ? &sInfo.cargaJuegos : &sInfo.cargaConsolas;
+   if (reintentar && *carga == XC_CARGA_FALLO) {
+      *carga = XC_SIN_CARGAR;
+      sInfo.version++;
+   }
+   sQuiere[lista] = 1;
+   OSUnlockMutex(&sMutex);
+}
+
+void xc_jugar(const char *titleId)
+{
+   OSLockMutex(&sMutex);
+   int indice = 0;
+   while (indice < sInfo.numJuegos && strcmp(sInfo.juegos[indice].titleId, titleId) != 0) {
+      indice++;
+   }
+   if (sInfo.estado != XC_LISTO || indice >= sInfo.numJuegos) {
       OSUnlockMutex(&sMutex);
       return;
    }
@@ -1613,16 +1965,20 @@ void xc_jugar(int indice)
    snprintf(sInfo.paso, sizeof(sInfo.paso), "%s", T("Preparando..."));
    sInfo.error[0] = sInfo.detalle[0] = 0;
    sInfo.version++;
-   OSUnlockMutex(&sMutex);
    sPedidoCasa = 0;
    sDejar = 0;
    sPedido = PEDIDO_JUGAR;
+   OSUnlockMutex(&sMutex);
 }
 
-void xc_jugar_consola(int indice)
+void xc_jugar_consola(const char *serverId)
 {
    OSLockMutex(&sMutex);
-   if (sInfo.estado != XC_LISTO || indice < 0 || indice >= sInfo.numConsolas) {
+   int indice = 0;
+   while (indice < sInfo.numConsolas && strcmp(sInfo.consolas[indice].serverId, serverId) != 0) {
+      indice++;
+   }
+   if (sInfo.estado != XC_LISTO || indice >= sInfo.numConsolas) {
       OSUnlockMutex(&sMutex);
       return;
    }
@@ -1635,10 +1991,10 @@ void xc_jugar_consola(int indice)
    snprintf(sInfo.paso, sizeof(sInfo.paso), "%s", T("Preparando..."));
    sInfo.error[0] = sInfo.detalle[0] = 0;
    sInfo.version++;
-   OSUnlockMutex(&sMutex);
    sPedidoCasa = 1;
    sDejar = 0;
    sPedido = PEDIDO_JUGAR;
+   OSUnlockMutex(&sMutex);
 }
 
 void xc_dejar(void)

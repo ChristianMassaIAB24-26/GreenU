@@ -1,6 +1,6 @@
 // Bufer de video: junta los paquetes RTP H.264 de cada cuadro (por marca de tiempo), los ordena, desempaca FU-A y
 // STAP-A a Annex B y entrega unidades de acceso completas. Pide reenvio (NACK) de cada hueco (y lo repite hasta 3
-// veces si no llega), espera hasta 200 ms a un cuadro incompleto y, si se pierde uno, no entrega nada hasta el
+// veces si no llega), espera a un cuadro incompleto de 200 a 360 ms (segun la ida y vuelta) y, si se pierde uno, no entrega nada hasta el
 // siguiente IDR (para no ensuciar la imagen). Un cuadro solo sale si empieza justo despues del anterior (asi se nota
 // cuando se pierde un cuadro entero de un solo paquete).
 // Basado en la logica de video_jitter.cpp de green-nx.
@@ -20,12 +20,14 @@ typedef struct
 {
    uint32_t paquetes, cuadros, tirados, nacks, reintentos, recuperados, resincronias, sinLugar, relleno;
    uint32_t ultimoTam;
+   uint32_t huecos; // paquetes que faltaban al llegar uno posterior (aunque luego lleguen por reenvio)
 } JitterEstad;
 
 Jitter *jitter_crear(const JitterEventos *ev);
 void jitter_rtp(Jitter *j, const uint8_t *rtp, int n, uint64_t ahora); // paquete RTP ya descifrado
 void jitter_tiempo(Jitter *j, uint64_t ahora); // reintenta los NACK y entrega o tira cuadros vencidos
 uint32_t jitter_rtt(const Jitter *j);           // ida y vuelta estimada con los reenvios (ms)
+void jitter_poner_rtt(Jitter *j, uint32_t ms);  // la medida por fuera (STUN): de ella sale cuanto se espera
 int jitter_quiere_clave(Jitter *j); // devuelve y borra la bandera
 int jitter_esperando_clave(const Jitter *j);
 int jitter_reporte(Jitter *j, uint8_t *fraccion, uint32_t *perdidos, uint32_t *maxExt);

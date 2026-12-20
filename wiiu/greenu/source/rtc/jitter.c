@@ -10,7 +10,9 @@
 #define MAX_CUADROS 32
 #define MAX_PAQ_CUADRO 2048
 #define AU_MAX (2 * 1024 * 1024)
-#define ESPERA_MS 200
+// Lo que se espera a un cuadro incompleto: de sobra para un reenvio (o dos, con poca latencia) segun la ida y vuelta.
+#define ESPERA_MIN_MS 200
+#define ESPERA_MAX_MS 360 // al recuperarse salen juntos esos cuadros: tienen que caber en la cola de stream.c (24)
 #define MAX_FALTAN 256 // paquetes perdidos a los que se les sigue pidiendo reenvio
 #define MAX_INTENTOS 4 // NACK por paquete (el primero y hasta 3 reintentos)
 #define MAX_RELLENO 128
@@ -67,6 +69,12 @@ struct Jitter
    int nFaltan;
    uint32_t rttMs;
 };
+
+static uint32_t espera_cuadro(const Jitter *j)
+{
+   uint32_t e = j->rttMs * 5 / 2 + 60;
+   return e < ESPERA_MIN_MS ? ESPERA_MIN_MS : e > ESPERA_MAX_MS ? ESPERA_MAX_MS : e;
+}
 
 static int ts_mas_nuevo(uint32_t a, uint32_t b)
 {
@@ -183,15 +191,15 @@ static void falta_llego(Jitter *j, uint16_t seq, uint64_t ahora)
    }
 }
 
-// Vuelve a pedir lo que sigue faltando despues de una ida y vuelta y media, juntando los numeros cercanos en un
+// Vuelve a pedir lo que sigue faltando despues de una ida y vuelta y cuarto, juntando los numeros cercanos en un
 // solo NACK (PID + mascara de los 16 siguientes); olvida lo que ya no llegaria a tiempo.
 static void falta_reintentar(Jitter *j, uint64_t ahora)
 {
-   uint32_t espera = j->rttMs * 3 / 2;
-   espera = espera < 30 ? 30 : espera > 120 ? 120 : espera;
+   uint32_t espera = j->rttMs * 5 / 4;
+   espera = espera < 30 ? 30 : espera > 300 ? 300 : espera;
    int k = 0;
    for (int i = 0; i < j->nFaltan; i++) {
-      if (ahora - j->faltan[i].primero <= ESPERA_MS) {
+      if (ahora - j->faltan[i].primero <= espera_cuadro(j)) {
          j->faltan[k++] = j->faltan[i];
       }
    }
@@ -379,7 +387,7 @@ static void drenar(Jitter *j, uint64_t ahora)
          j->ev.cuadro(j->ev.ud, j->au, n, clave, ts);
          continue;
       }
-      if (ahora - c->visto > ESPERA_MS) {
+      if (ahora - c->visto > espera_cuadro(j)) {
          // se perdio un paquete (o un cuadro entero antes de este) y no llego el reenvio: se tira y se espera el
          // siguiente IDR. Si se sabe donde termina, el que sigue debe empezar despues de el.
          if (c->n) {
@@ -446,6 +454,7 @@ void jitter_rtp(Jitter *j, const uint8_t *rtp, int n, uint64_t ahora)
          j->ciclos += 0x10000;
       }
       uint16_t hueco = (uint16_t)(delta - 1);
+      j->estad.huecos += hueco;
       if (hueco > 0 && hueco <= 255) {
          for (uint16_t q = (uint16_t)(j->maxSeq + 1); q != seq; q++) {
             falta_agregar(j, q, ahora);
@@ -516,6 +525,11 @@ void jitter_tiempo(Jitter *j, uint64_t ahora)
       falta_reintentar(j, ahora);
    }
    drenar(j, ahora);
+}
+
+void jitter_poner_rtt(Jitter *j, uint32_t ms)
+{
+   j->rttMs = ms;
 }
 
 uint32_t jitter_rtt(const Jitter *j)

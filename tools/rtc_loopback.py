@@ -32,7 +32,8 @@ from aiortc.mediastreams import MediaStreamTrack
 # servidor de xCloud) guarda miles; con esto la prueba se le parece.
 rtcrtpsender.RTP_HISTORY_SIZE = 4096
 
-stats ={"texto": 0, "binario": 0, "mandos": 0, "seq_huecos": 0, "rtcp": {}, "ultimo_seq": None, "vibraciones": 0}
+stats ={"texto": 0, "binario": 0, "mandos": 0, "seq_huecos": 0, "rtcp": {}, "ultimo_seq": None, "vibraciones": 0,
+        "nexus": 0, "nexus_antes": False}
 
 
 def leer_aus(ruta):
@@ -258,6 +259,11 @@ async def main():
                 elif kind == 2 and len(m) >= 38:
                     stats["mandos"] += 1
                     ms, n, idx, botones, lx, ly, rx, ry, lt, rt, uid = struct.unpack_from("<dBBHhhhhHHI", m, 6)
+                    nexus = bool(botones & 2)  # el boton Xbox (XP_NEXUS)
+                    if nexus != stats["nexus_antes"]:
+                        stats["nexus_antes"] = nexus
+                        stats["nexus"] += nexus
+                        print(f"[py] input <- boton Xbox {'pulsado' if nexus else 'suelto'} (seq {seq})", flush=True)
                     if stats["mandos"] <= 3 or stats["mandos"] % 50 == 0:
                         print(f"[py] input <- mando seq {seq} t {ms:.0f} ms botones {botones} ejes {lx},{ly},{rx},{ry}"
                               f" gatillos {lt},{rt} fin {m[34:38].hex()}", flush=True)
@@ -281,7 +287,7 @@ async def main():
     await asyncio.sleep(dur)
     print(f"[py] RESUMEN: {stats['texto']} mensajes de texto, {stats['binario']} binarios ({stats['mandos']} mandos, "
           f"{stats['seq_huecos']} huecos de secuencia), RTCP recibido {stats['rtcp']}, {stats['vibraciones']} vibraciones "
-          f"mandadas", flush=True)
+          f"mandadas, boton Xbox pulsado {stats['nexus']} veces", flush=True)
     await pc.close()
 
     print(f"[py] cuadros mandados: {pista.i} ({pista.saltos} saltos a un IDR por PLI), audio {tono.i} cuadros de "

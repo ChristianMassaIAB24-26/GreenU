@@ -5,7 +5,8 @@
 // con vibracion.
 //
 // Pantallas en TV y GamePad; el registro va por UDP (tools/udp_log.py en la PC). En SD:/wiiu/greenu/ se guardan la
-// sesion (cuenta.json), los ajustes (ajustes.txt), las caratulas (caratulas/) y los pasos del ultimo cierre de la
+// sesion (cuenta.json), los ajustes (ajustes.txt), los nombres de los juegos (nombres-es.txt...), las caratulas
+// (caratulas/) y los pasos del ultimo cierre de la
 // app (salida.txt).
 #include "actualizador.h"
 #include "ajustes.h"
@@ -20,6 +21,7 @@
 #include "version.h"
 #include "xcloud.h"
 
+#include <coreinit/systeminfo.h>
 #include <coreinit/thread.h>
 #include <coreinit/time.h>
 #include <coreinit/userconfig.h>
@@ -80,10 +82,18 @@ enum
    VISTA_CONSOLAS
 };
 
+// Pantalla de inicio: dos tarjetas para elegir que lista cargar.
+#define ELE_W     480.0f
+#define ELE_H     300.0f
+#define ELE_AIRE  48.0f
+#define ELE_X     136.0f // (1280 - (2 x 480 + 48)) / 2
+#define ELE_Y     200.0f
+
 enum
 {
    OPC_IDIOMA,
    OPC_REGION,
+   OPC_CALIDAD,
    OPC_AB,
    OPC_XY,
    OPC_TACTIL,
@@ -93,8 +103,12 @@ enum
    NUM_OPCIONES
 };
 #define OPC_Y    176.0f // primera fila del panel de opciones
-#define OPC_PASO 50.0f
-#define OPC_ALTO 44.0f
+#define OPC_PASO 44.0f
+#define OPC_ALTO 40.0f
+
+// Limites de calidad que se pueden elegir (kbps; 0 = automatica)
+static const int CALIDADES[] = {0, 6000, 4000, 3000, 2000};
+#define NUM_CALIDADES ((int)(sizeof(CALIDADES) / sizeof(CALIDADES[0])))
 
 typedef struct
 {
@@ -103,9 +117,13 @@ typedef struct
    int fila;                        // primera fila visible de la cuadricula
    int vis[XC_MAX_JUEGOS];          // indices de sInfo.juegos que coinciden con la busqueda
    int numVis;
+   char elegido[48];                // titleId del juego elegido (para encontrarlo cuando la lista cambia)
    char busqueda[48];               // lo escrito (UTF-8)
    char normas[XC_MAX_JUEGOS][96];  // nombres para buscar (minusculas, sin acentos ni signos)
    char cortos[XC_MAX_JUEGOS][64];  // nombres recortados al ancho de la caratula ("" = falta calcular)
+   // inicio: elegir entre las consolas y la biblioteca online
+   int elegir;
+   int eleccion;                    // la tarjeta marcada: VISTA_CONSOLAS o VISTA_JUEGOS
    // consolas (juego a distancia): L / R cambia entre los juegos en la nube y las Xbox de la cuenta
    int vista;                       // VISTA_JUEGOS o VISTA_CONSOLAS
    int consola;                     // la elegida en sInfo.consolas
@@ -128,6 +146,7 @@ typedef struct
    uint64_t salirDesde; // desde cuando se mantienen - y + (0 = no)
    uint64_t guiaHasta;  // el boton Guia de Xbox se mantiene pulsado hasta aqui (toque en la pantalla)
    int verEstad;        // tocar la pantalla del GamePad: numeros de la conexion encima del video
+   uint64_t cortadoDesde; // la partida paso a "preparando" (reconexion): B no cancela en seguida
 } Ui;
 
 typedef struct
@@ -147,6 +166,8 @@ typedef struct
 static XcInfo sInfo;
 static Ui sUi;
 static Video sVideo;
+static int sHomeMenu; // el menu HOME estaba activo al abrir la app (con Homebrew Launcher no: ahi HOME cierra la app)
+static int sHomeXbox; // ahora HOME es el boton Xbox
 
 // ---------------------------------------------------------------- video
 
@@ -299,20 +320,24 @@ static void ajustar_fila(void)
    }
 }
 
-// Rehace vis[] con la busqueda; el juego que estaba elegido sigue elegido si todavia aparece.
-static void filtrar(void)
+// Guarda cual es el juego elegido. Tambien antes de leer una lista nueva: despues, vis[] ya no corresponde.
+static void recordar_elegido(void)
 {
-   char antes[48] = "";
    if (sUi.sel >= 0 && sUi.sel < sUi.numVis && sUi.vis[sUi.sel] < sInfo.numJuegos) {
-      snprintf(antes, sizeof(antes), "%s", sInfo.juegos[sUi.vis[sUi.sel]].titleId);
+      snprintf(sUi.elegido, sizeof(sUi.elegido), "%s", sInfo.juegos[sUi.vis[sUi.sel]].titleId);
    }
+}
+
+// Rehace vis[] con la busqueda; el juego que estaba elegido sigue elegido si todavia aparece.
+static void rehacer_vis(void)
+{
    char q[96];
    normalizar(sUi.busqueda, q, sizeof(q));
    sUi.numVis = 0;
    sUi.sel = 0;
    for (int i = 0; i < sInfo.numJuegos; i++) {
       if (!q[0] || strstr(sUi.normas[i], q)) {
-         if (antes[0] && strcmp(sInfo.juegos[i].titleId, antes) == 0) {
+         if (strcmp(sInfo.juegos[i].titleId, sUi.elegido) == 0) {
             sUi.sel = sUi.numVis;
          }
          sUi.vis[sUi.numVis++] = i;
@@ -322,19 +347,23 @@ static void filtrar(void)
    ajustar_fila();
 }
 
-// La lista de juegos cambio (se cargo o se volvio a ella).
+static void filtrar(void)
+{
+   recordar_elegido();
+   rehacer_vis();
+}
+
+// Alguna de las listas cambio (los juegos llegan por partes).
 static void lista_nueva(void)
 {
+   int altura = sUi.sel / COLUMNAS - sUi.fila; // que el elegido no cambie de renglon en la pantalla
    for (int i = 0; i < sInfo.numJuegos; i++) {
       normalizar(sInfo.juegos[i].nombre, sUi.normas[i], sizeof(sUi.normas[i]));
       sUi.cortos[i][0] = 0;
    }
-   filtrar();
-   if (sInfo.numConsolas == 0) {
-      sUi.vista = VISTA_JUEGOS;
-   } else if (sInfo.numJuegos == 0) {
-      sUi.vista = VISTA_CONSOLAS; // sin juegos en la nube: lo unico que se puede jugar son las consolas
-   }
+   rehacer_vis();
+   sUi.fila = sUi.sel / COLUMNAS - altura;
+   ajustar_fila();
    if (sUi.consola >= sInfo.numConsolas) {
       sUi.consola = 0;
    }
@@ -585,9 +614,52 @@ static void caratula_en(int juego, float x, float y, float w, float h, int elegi
    }
 }
 
+// Inicio: que se quiere abrir. Se puede elegir mientras se inicia sesion; solo se carga la lista elegida.
+static void pantalla_elegir(void)
+{
+   texto_centrado(640, 124, 36, BLANCO, T("¿Qué quieres abrir?"));
+   texto_derecha(1232, 104, 20, GRIS, "GreenU " VERSION);
+   for (int i = 0; i < 2; i++) {
+      float x = ELE_X + (float)i * (ELE_W + ELE_AIRE), cx = x + ELE_W * 0.5f;
+      int consolas = i == 0;
+      int elegida = sUi.eleccion == (consolas ? VISTA_CONSOLAS : VISTA_JUEGOS);
+      if (elegida) {
+         gpu_rect(x - 5, ELE_Y - 5, ELE_W + 10, ELE_H + 10, VERDE, 1.0f);
+      }
+      gpu_rect(x, ELE_Y, ELE_W, ELE_H, elegida ? PANEL2 : PANEL, 1.0f);
+      uint32_t icono = elegida ? VERDE : GRIS;
+      if (consolas) {
+         gpu_rect(cx - 45, ELE_Y + 44, 90, 90, icono, 1.0f);
+         texto_centrado(cx, ELE_Y + 58, 54, elegida ? BLANCO : FONDO, "X");
+      } else {
+         for (int k = 0; k < 3; k++) { // tres caratulas
+            gpu_rect(cx - 101 + (float)k * 70, ELE_Y + 44, 62, 90, icono, k == 1 ? 1.0f : 0.6f);
+         }
+      }
+      texto_centrado(cx, ELE_Y + 166, 38, elegida ? BLANCO : CLARO, consolas ? T("Consolas") : T("Biblioteca Online"));
+      texto_centrado(cx, ELE_Y + 226, 22, GRIS,
+                     consolas ? T("Juega a distancia con tu Xbox") : T("Tus juegos en la nube"));
+   }
+   if (sInfo.estado == XC_TRABAJANDO) {
+      texto_centrado(640, 550, 22, GRIS, sInfo.paso);
+      puntos(640, 600);
+   }
+}
+
 static void pantalla_catalogo(void)
 {
    char t[160];
+   int cargando = sInfo.cargaJuegos == XC_SIN_CARGAR || sInfo.cargaJuegos == XC_CARGANDO;
+   if (sInfo.numJuegos == 0 && cargando) {
+      if (sInfo.juegosTotal > 0) {
+         snprintf(t, sizeof(t), T("Cargando juegos (%d de %d)"), 0, sInfo.juegosTotal);
+         texto_centrado(640, 290, 34, BLANCO, t);
+      } else {
+         texto_centrado(640, 290, 34, BLANCO, T("Buscando tus juegos..."));
+      }
+      puntos(640, 370);
+      return;
+   }
    if (sInfo.numJuegos == 0) {
       snprintf(t, sizeof(t), T("Tus juegos en la nube (%d)"), 0);
       texto(48, 110, 32, BLANCO, t);
@@ -599,13 +671,19 @@ static void pantalla_catalogo(void)
          texto_parrafo(48, 180 + alto + 24, 1184, 22, GRIS, sInfo.nube);
          return;
       }
+      if (sInfo.cargaJuegos == XC_CARGA_FALLO) {
+         texto_parrafo(48, 180, 1184, 28, CLARO, sInfo.falloJuegos);
+         return;
+      }
       texto_parrafo(48, 180, 1184, 28, GRIS,
                     T("Esta cuenta no tiene juegos para jugar en la nube. Los gratuitos (como Fortnite) y los de "
                       "Xbox Game Pass Ultimate aparecen aquí."));
       return;
    }
    // arriba: el juego elegido y donde va (o lo que se busco)
-   if (sUi.busqueda[0]) {
+   if (cargando) {
+      snprintf(t, sizeof(t), T("Cargando juegos (%d de %d)"), sInfo.numJuegos, sInfo.juegosTotal);
+   } else if (sUi.busqueda[0]) {
       snprintf(t, sizeof(t), T("Resultados para «%s» (%d)"), sUi.busqueda, sUi.numVis);
    } else {
       snprintf(t, sizeof(t), T("%d de %d"), sUi.sel + 1, sUi.numVis);
@@ -698,7 +776,23 @@ static void pantalla_consolas(void)
    char t[160];
    snprintf(t, sizeof(t), T("Tus consolas (%d)"), sInfo.numConsolas);
    texto(48, 100, 30, BLANCO, t);
-   texto_derecha(1232, 108, 22, GRIS, T("L / R: juegos en la nube"));
+   texto_derecha(1232, 108, 22, GRIS, T("L / R: Biblioteca Online"));
+   if (sInfo.cargaConsolas == XC_SIN_CARGAR || sInfo.cargaConsolas == XC_CARGANDO) {
+      texto_centrado(640, 290, 34, BLANCO, T("Buscando tus consolas..."));
+      puntos(640, 370);
+      return;
+   }
+   if (sInfo.cargaConsolas == XC_CARGA_FALLO) {
+      texto_parrafo(48, 180, 1184, 28, CLARO, sInfo.falloConsolas);
+      return;
+   }
+   if (sInfo.numConsolas == 0) {
+      texto_parrafo(48, 180, 1184, 28, CLARO,
+                    T("Esta cuenta no tiene ninguna Xbox para jugar a distancia. Enciende la Xbox, activa sus funciones "
+                      "remotas (Configuración > Dispositivos y conexiones > Funciones remotas) y presiona A para buscar "
+                      "otra vez."));
+      return;
+   }
    for (int i = 0; i < sInfo.numConsolas; i++) {
       const XcConsola *c = &sInfo.consolas[i];
       float x = consola_x(i), y = CON_Y;
@@ -797,37 +891,48 @@ static void pantalla_opciones(void)
       uint32_t color = elegida ? BLANCO : CLARO;
       switch (i) {
       case OPC_IDIOMA: {
-         texto(336, y + 9, 26, color, T("Idioma"));
+         texto(336, y + 6, 26, color, T("Idioma"));
          char l[64];
          snprintf(l, sizeof(l), "<   %s   >", idioma_nombre(idioma_actual()));
-         texto_derecha(950, y + 9, 26, elegida ? VERDE : GRIS, l);
+         texto_derecha(950, y + 6, 26, elegida ? VERDE : GRIS, l);
          break;
       }
       case OPC_REGION: {
-         texto(336, y + 9, 26, color, T("Región"));
+         texto(336, y + 6, 26, color, T("Región"));
          char l[80];
          snprintf(l, sizeof(l), "<   %s   >", T(red_region_nombre(red_region())));
          int otra = red_region() != RED_REGION_AUTOMATICA;
-         texto_derecha(950, y + 9, 26, otra ? AMARILLO : elegida ? VERDE : GRIS, l);
+         texto_derecha(950, y + 6, 26, otra ? AMARILLO : elegida ? VERDE : GRIS, l);
+         break;
+      }
+      case OPC_CALIDAD: {
+         texto(336, y + 6, 26, color, T("Calidad"));
+         char l[80];
+         if (ajustes_calidad()) {
+            snprintf(l, sizeof(l), "<   %d Mbps   >", ajustes_calidad() / 1000);
+         } else {
+            snprintf(l, sizeof(l), "<   %s   >", T("Automática"));
+         }
+         texto_derecha(950, y + 6, 26, elegida ? VERDE : GRIS, l);
          break;
       }
       case OPC_AB:
-         texto(336, y + 9, 26, color, T("Intercambiar A y B"));
-         texto_derecha(950, y + 9, 26, ajustes_intercambio_ab() ? AMARILLO : elegida ? VERDE : GRIS,
+         texto(336, y + 6, 26, color, T("Intercambiar A y B"));
+         texto_derecha(950, y + 6, 26, ajustes_intercambio_ab() ? AMARILLO : elegida ? VERDE : GRIS,
                        ajustes_intercambio_ab() ? T("Sí") : T("No"));
          break;
       case OPC_XY:
-         texto(336, y + 9, 26, color, T("Intercambiar X e Y"));
-         texto_derecha(950, y + 9, 26, ajustes_intercambio_xy() ? AMARILLO : elegida ? VERDE : GRIS,
+         texto(336, y + 6, 26, color, T("Intercambiar X e Y"));
+         texto_derecha(950, y + 6, 26, ajustes_intercambio_xy() ? AMARILLO : elegida ? VERDE : GRIS,
                        ajustes_intercambio_xy() ? T("Sí") : T("No"));
          break;
       case OPC_TACTIL:
-         texto(336, y + 9, 26, color, T("Tocar la pantalla"));
-         texto_derecha(950, y + 9, 26, ajustes_tactil_guia() ? AMARILLO : elegida ? VERDE : GRIS,
+         texto(336, y + 6, 26, color, T("Tocar la pantalla"));
+         texto_derecha(950, y + 6, 26, ajustes_tactil_guia() ? AMARILLO : elegida ? VERDE : GRIS,
                        ajustes_tactil_guia() ? T("Botón Guía de Xbox") : T("Ver estadísticas"));
          break;
       case OPC_APP: {
-         texto(336, y + 9, 26, color, T("Actualizar GreenU"));
+         texto(336, y + 6, 26, color, T("Actualizar GreenU"));
          char l[96], v[24], e[160];
          ActEstado est = act_estado();
          act_version(v, sizeof(v));
@@ -860,14 +965,14 @@ static void pantalla_opciones(void)
             snprintf(l, sizeof(l), "%s", T("Buscar actualización"));
             break;
          }
-         texto_derecha(950, y + 9, 26, c, l);
+         texto_derecha(950, y + 6, 26, c, l);
          break;
       }
       case OPC_ACTUALIZAR:
-         texto(336, y + 9, 26, color, T("Actualizar la lista de juegos"));
+         texto(336, y + 6, 26, color, T("Actualizar la lista de juegos"));
          break;
       case OPC_CERRAR:
-         texto(336, y + 9, 26, xc_ahora_ms() < sUi.cerrarHasta ? ROJO : color, T("Cerrar sesión"));
+         texto(336, y + 6, 26, xc_ahora_ms() < sUi.cerrarHasta ? ROJO : color, T("Cerrar sesión"));
          break;
       }
    }
@@ -917,6 +1022,8 @@ static void pantalla_fin(void)
    texto_centrado(640, 560, 28, BLANCO, T("Presiona A para volver a la lista"));
 }
 
+#define AVISO_CORTE_MS 2000 // sin nada del servidor mas que esto: se avisa en pantalla
+
 // Lo que va encima del video: avisos al empezar, la barra de "saliendo" y los numeros (si se piden).
 static void encima_del_video(void)
 {
@@ -925,6 +1032,17 @@ static void encima_del_video(void)
       texto_centrado(640, 330, 30, CLARO, T("Conectando el video..."));
       puntos(640, 390);
    }
+   if (sVideo.cuadro) {
+      PcEstad red;
+      uint32_t enCola, lleno;
+      stream_estad(&red, &enCola, &lleno);
+      if (red.sinRecibirMs >= AVISO_CORTE_MS) {
+         char t[120];
+         snprintf(t, sizeof(t), T("Sin señal de la red (%u s)"), (unsigned)(red.sinRecibirMs / 1000));
+         gpu_rect(340, 180, 600, 70, 0x000000, 0.8f);
+         texto_centrado(640, 200, 28, AMARILLO, t);
+      }
+   }
    if (sUi.salirDesde) {
       float p = (float)(ahora - sUi.salirDesde) / (float)SALIR_MS;
       gpu_rect(340, 300, 600, 120, 0x000000, 0.8f);
@@ -932,15 +1050,18 @@ static void encima_del_video(void)
       gpu_rect(380, 376, 520, 14, PANEL2, 1.0f);
       gpu_rect(380, 376, 520 * (p > 1.0f ? 1.0f : p), 14, VERDE, 1.0f);
    } else if (ahora - sUi.jugandoDesde < 6000) {
-      gpu_rect(300, 640, 680, 52, 0x000000, 0.7f);
-      texto_centrado(640, 651, 24, CLARO, T("Mantén - y + para salir del juego"));
+      const char *t = sHomeXbox ? T("HOME: botón Xbox     Mantén - y + para salir del juego")
+                                : T("Mantén - y + para salir del juego");
+      float w = texto_ancho(24, t) + 64;
+      gpu_rect(640 - w * 0.5f, 640, w, 52, 0x000000, 0.7f);
+      texto_centrado(640, 651, 24, CLARO, t);
    }
    if (sUi.verEstad) {
       PcEstad s;
       uint32_t cola, desbordes;
       stream_estad(&s, &cola, &desbordes);
       char l[160];
-      gpu_rect(16, 16, 560, 120, 0x000000, 0.65f);
+      gpu_rect(16, 16, 560, 150, 0x000000, 0.65f);
       snprintf(l, sizeof(l), "%.0f fps   decodificar %.1f ms (máx %.1f)   errores %u", sVideo.fps,
                sVideo.msDecodificar, sVideo.msMax, (unsigned)sVideo.errores);
       texto(28, 24, 20, BLANCO, l);
@@ -950,7 +1071,29 @@ static void encima_del_video(void)
       snprintf(l, sizeof(l), "ida y vuelta %u ms   PLI %u   cola %u   desbordes %u", (unsigned)s.rttMs,
                (unsigned)s.plis, (unsigned)cola, (unsigned)desbordes);
       texto(28, 84, 20, BLANCO, l);
+      snprintf(l, sizeof(l), "pérdida %u.%u %%   sin recibir %u ms   pide %d kbps",
+               (unsigned)(s.perdidaPorMil / 10), (unsigned)(s.perdidaPorMil % 10), (unsigned)s.sinRecibirMs,
+               stream_tasa());
+      texto(28, 114, 20, BLANCO, l);
    }
+}
+
+static const char *ayuda_lista(void)
+{
+   if (sUi.vista == VISTA_CONSOLAS) {
+      if (sInfo.numConsolas > 0) {
+         return T("A: jugar     L / R: Biblioteca Online     +: opciones");
+      }
+      return sInfo.cargaConsolas == XC_CARGADA || sInfo.cargaConsolas == XC_CARGA_FALLO
+                ? T("A: buscar otra vez     L / R: Biblioteca Online     +: opciones")
+                : T("L / R: Biblioteca Online     +: opciones");
+   }
+   if (sInfo.numJuegos == 0) {
+      return sInfo.cargaJuegos == XC_CARGA_FALLO ? T("A: buscar otra vez     L / R: tus consolas     +: opciones")
+                                                 : T("L / R: tus consolas     +: opciones");
+   }
+   return sUi.busqueda[0] ? T("A: jugar     Y: buscar     B: quitar la búsqueda     +: opciones")
+                          : T("A: jugar     Y: buscar     L / R: tus consolas     +: opciones");
 }
 
 static void dibujar(void)
@@ -967,8 +1110,13 @@ static void dibujar(void)
    encabezado();
    switch (sInfo.estado) {
    case XC_TRABAJANDO:
-      pantalla_trabajando();
-      pie(NULL);
+      if (sUi.elegir) {
+         pantalla_elegir();
+         pie(T("A: elegir"));
+      } else {
+         pantalla_trabajando();
+         pie(NULL);
+      }
       break;
    case XC_CODIGO:
       pantalla_codigo();
@@ -979,8 +1127,9 @@ static void dibujar(void)
          pantalla_teclado();
          pie(T("A: escribir     B: borrar     +: listo"));
       } else {
-         int consolas = sUi.vista == VISTA_CONSOLAS && sInfo.numConsolas > 0;
-         if (consolas) {
+         if (sUi.elegir) {
+            pantalla_elegir();
+         } else if (sUi.vista == VISTA_CONSOLAS) {
             pantalla_consolas();
          } else {
             pantalla_catalogo();
@@ -988,13 +1137,8 @@ static void dibujar(void)
          if (sUi.opciones) {
             pantalla_opciones();
             pie(T("A: elegir     B: volver"));
-         } else if (consolas) {
-            pie(T("A: jugar     +: opciones"));
-         } else if (sUi.busqueda[0]) {
-            pie(T("A: jugar     Y: buscar     B: quitar la búsqueda     +: opciones"));
          } else {
-            pie(sInfo.numConsolas > 0 ? T("A: jugar     Y: buscar     L / R: tus consolas     +: opciones")
-                                      : T("A: jugar     Y: buscar     +: opciones"));
+            pie(sUi.elegir ? T("A: elegir     +: opciones") : ayuda_lista());
          }
       }
       break;
@@ -1026,6 +1170,19 @@ static void dibujar(void)
 
 // ---------------------------------------------------------------- botones
 
+// HOME durante la partida es el boton Xbox: mientras se ve el video se apaga el menu HOME de la consola, y entonces la
+// pulsacion llega como la de cualquier otro boton. En todo lo demas (menus, conexion, reconexion, errores y al cerrar)
+// HOME abre el menu de siempre.
+static void home_como_xbox(int activo)
+{
+   activo = activo && sHomeMenu;
+   if (activo != sHomeXbox) {
+      sHomeXbox = activo;
+      OSEnableHomeButtonMenu(!activo);
+      WHBLogPrint(activo ? "HOME: boton Xbox" : "HOME: menu de la Wii U");
+   }
+}
+
 static int16_t eje(float v)
 {
    if (v > 1.0f) {
@@ -1049,7 +1206,7 @@ static void mando_xbox(const VPADStatus *st, XpMando *m)
       {VPAD_BUTTON_X, XP_Y},         {VPAD_BUTTON_L, XP_LB},         {VPAD_BUTTON_R, XP_RB},
       {VPAD_BUTTON_UP, XP_ARRIBA},   {VPAD_BUTTON_DOWN, XP_ABAJO},   {VPAD_BUTTON_LEFT, XP_IZQUIERDA},
       {VPAD_BUTTON_RIGHT, XP_DERECHA}, {VPAD_BUTTON_PLUS, XP_MENU}, {VPAD_BUTTON_MINUS, XP_VISTA},
-      {VPAD_BUTTON_STICK_L, XP_LS},  {VPAD_BUTTON_STICK_R, XP_RS},
+      {VPAD_BUTTON_STICK_L, XP_LS},  {VPAD_BUTTON_STICK_R, XP_RS},   {VPAD_BUTTON_HOME, XP_NEXUS},
    };
    memset(m, 0, sizeof(*m));
    for (unsigned i = 0; i < sizeof(tabla) / sizeof(tabla[0]); i++) {
@@ -1091,6 +1248,7 @@ static const struct
    {WPAD_PRO_TRIGGER_ZL, VPAD_BUTTON_ZL},      {WPAD_PRO_TRIGGER_ZR, VPAD_BUTTON_ZR},
    {WPAD_PRO_BUTTON_PLUS, VPAD_BUTTON_PLUS},   {WPAD_PRO_BUTTON_MINUS, VPAD_BUTTON_MINUS},
    {WPAD_PRO_BUTTON_STICK_L, VPAD_BUTTON_STICK_L}, {WPAD_PRO_BUTTON_STICK_R, VPAD_BUTTON_STICK_R},
+   {WPAD_PRO_BUTTON_HOME, VPAD_BUTTON_HOME},
 };
 
 static void mandos_pro_leer(void)
@@ -1214,6 +1372,9 @@ static void botones_juego(const VPADStatus *st, uint64_t ahora)
    const uint32_t SALIR = VPAD_BUTTON_MINUS | VPAD_BUTTON_PLUS;
    XpMando m;
    mando_xbox(st, &m);
+   if (!sHomeXbox) {
+      m.botones &= (uint16_t)~XP_NEXUS; // esa pulsacion es para el menu HOME
+   }
    if (ajustes_intercambio_ab()) {
       m.botones = intercambiar(m.botones, XP_A, XP_B);
    }
@@ -1319,7 +1480,7 @@ static void jugar(int pos)
    }
    int i = sUi.vis[pos];
    WHBLogPrintf("A en %s (titleId %s)", sInfo.juegos[i].nombre, sInfo.juegos[i].titleId);
-   xc_jugar(i);
+   xc_jugar(sInfo.juegos[i].titleId);
 }
 
 static void jugar_consola(int i)
@@ -1333,7 +1494,7 @@ static void jugar_consola(int i)
    }
    WHBLogPrintf("A en la consola %s (%s, %s)", consola_nombre(&sInfo.consolas[i]), sInfo.consolas[i].tipo,
                 sInfo.consolas[i].estado);
-   xc_jugar_consola(i);
+   xc_jugar_consola(sInfo.consolas[i].serverId);
 }
 
 static void cambiar_idioma(int d)
@@ -1361,6 +1522,18 @@ static void cambiar_region(int d)
    WHBLogPrintf("region: %s", red_region_clave(r));
 }
 
+static void cambiar_calidad(int d)
+{
+   int i = 0;
+   while (i < NUM_CALIDADES - 1 && CALIDADES[i] != ajustes_calidad()) {
+      i++;
+   }
+   int kbps = CALIDADES[(i + d + NUM_CALIDADES) % NUM_CALIDADES];
+   ajustes_poner_calidad(kbps);
+   stream_poner_calidad(kbps);
+   WHBLogPrintf("calidad: %d kbps (0 = automatica)", kbps);
+}
+
 static void cerrar_opciones(void)
 {
    sUi.opciones = 0;
@@ -1377,6 +1550,21 @@ static void cerrar_opciones(void)
    }
 }
 
+static void ver_lista(int vista)
+{
+   sUi.vista = vista;
+   xc_cargar(vista == VISTA_CONSOLAS ? XC_CONSOLAS : XC_JUEGOS, 0);
+}
+
+// Se cierra la sesion: con la otra cuenta se vuelve a elegir que abrir.
+static void volver_al_inicio(void)
+{
+   sUi.avisoHasta = 0;
+   sUi.sel = sUi.fila = 0;
+   sUi.busqueda[0] = 0;
+   sUi.elegir = 1;
+}
+
 static void elegir_opcion(uint64_t ahora)
 {
    switch (sUi.opcion) {
@@ -1385,6 +1573,9 @@ static void elegir_opcion(uint64_t ahora)
       break;
    case OPC_REGION:
       cambiar_region(1);
+      break;
+   case OPC_CALIDAD:
+      cambiar_calidad(1);
       break;
    case OPC_AB:
       ajustes_poner_intercambio_ab(!ajustes_intercambio_ab());
@@ -1407,15 +1598,13 @@ static void elegir_opcion(uint64_t ahora)
    case OPC_ACTUALIZAR:
       sUi.idiomaCambio = sUi.regionCambio = 0; // ya se va a leer la lista
       cerrar_opciones();
-      xc_conectar();
+      xc_actualizar();
       break;
    case OPC_CERRAR:
       if (ahora < sUi.cerrarHasta) {
          sUi.idiomaCambio = sUi.regionCambio = 0;
          cerrar_opciones();
-         sUi.avisoHasta = 0;
-         sUi.sel = sUi.fila = 0;
-         sUi.busqueda[0] = 0;
+         volver_al_inicio();
          xc_cerrar_sesion();
       } else {
          sUi.cerrarHasta = ahora + 3000;
@@ -1438,6 +1627,9 @@ static void botones_opciones(const VPADStatus *st, int d, uint64_t ahora, int to
    }
    if (sUi.opcion == OPC_REGION && (d & (DIR_IZQ | DIR_DER))) {
       cambiar_region((d & DIR_IZQ) ? -1 : 1);
+   }
+   if (sUi.opcion == OPC_CALIDAD && (d & (DIR_IZQ | DIR_DER))) {
+      cambiar_calidad((d & DIR_IZQ) ? -1 : 1);
    }
    if ((d & (DIR_IZQ | DIR_DER)) && (sUi.opcion == OPC_AB || sUi.opcion == OPC_XY || sUi.opcion == OPC_TACTIL)) {
       elegir_opcion(ahora);
@@ -1507,13 +1699,48 @@ static void botones_teclado(const VPADStatus *st, int d, int tocado, float tx, f
    }
 }
 
+static void botones_elegir(const VPADStatus *st, int d, int tocado, float tx, float ty)
+{
+   int listo = (st->trigger & VPAD_BUTTON_A) != 0;
+   if (d & DIR_IZQ) {
+      sUi.eleccion = VISTA_CONSOLAS;
+   } else if (d & DIR_DER) {
+      sUi.eleccion = VISTA_JUEGOS;
+   }
+   if (tocado && ty >= ELE_Y && ty < ELE_Y + ELE_H) {
+      if (tx >= ELE_X && tx < ELE_X + ELE_W) {
+         sUi.eleccion = VISTA_CONSOLAS;
+         listo = 1;
+      } else if (tx >= ELE_X + ELE_W + ELE_AIRE && tx < ELE_X + 2 * ELE_W + ELE_AIRE) {
+         sUi.eleccion = VISTA_JUEGOS;
+         listo = 1;
+      }
+   }
+   if (listo) {
+      sUi.elegir = 0;
+      ver_lista(sUi.eleccion);
+   } else if ((st->trigger & VPAD_BUTTON_PLUS) && sInfo.estado == XC_LISTO) {
+      abrir_opciones(OPC_IDIOMA);
+   }
+}
+
 static void botones_consolas(const VPADStatus *st, int d, int tocado, float tx, float ty)
 {
    if (st->trigger & (VPAD_BUTTON_L | VPAD_BUTTON_R)) {
-      sUi.vista = VISTA_JUEGOS;
+      ver_lista(VISTA_JUEGOS);
       return;
    }
    int n = sInfo.numConsolas;
+   if (n == 0) {
+      if (st->trigger & VPAD_BUTTON_PLUS) {
+         abrir_opciones(OPC_IDIOMA);
+      } else if ((st->trigger & VPAD_BUTTON_A) && sInfo.cargaConsolas == XC_CARGA_FALLO) {
+         xc_cargar(XC_CONSOLAS, 1);
+      } else if ((st->trigger & VPAD_BUTTON_A) && sInfo.cargaConsolas == XC_CARGADA) {
+         xc_conectar(); // el portal de juego a distancia solo deja entrar si ya hay una Xbox: se entra otra vez
+      }
+      return;
+   }
    if (d & DIR_IZQ) {
       sUi.consola = (sUi.consola + n - 1) % n;
    } else if (d & DIR_DER) {
@@ -1542,8 +1769,16 @@ static void botones_consolas(const VPADStatus *st, int d, int tocado, float tx, 
 static void botones_lista(const VPADStatus *st, int d, uint64_t ahora, int tocado, float tx, float ty)
 {
    (void)ahora;
-   if ((st->trigger & (VPAD_BUTTON_L | VPAD_BUTTON_R)) && sInfo.numConsolas > 0) {
-      sUi.vista = VISTA_CONSOLAS;
+   if (st->trigger & (VPAD_BUTTON_L | VPAD_BUTTON_R)) {
+      ver_lista(VISTA_CONSOLAS);
+      return;
+   }
+   if (sInfo.numJuegos == 0) {
+      if (st->trigger & VPAD_BUTTON_PLUS) {
+         abrir_opciones(OPC_IDIOMA);
+      } else if ((st->trigger & VPAD_BUTTON_A) && sInfo.cargaJuegos == XC_CARGA_FALLO) {
+         xc_cargar(XC_JUEGOS, 1);
+      }
       return;
    }
    if (d & DIR_IZQ) {
@@ -1621,8 +1856,14 @@ static void botones(void)
    int tocado = toque(&st, &tx, &ty);
    int d = direcciones(&st, ahora);
    switch (sInfo.estado) {
+   case XC_TRABAJANDO:
+      if (sUi.elegir) {
+         botones_elegir(&st, d, tocado, tx, ty);
+      }
+      break;
    case XC_PREPARANDO:
-      if (st.trigger & VPAD_BUTTON_B) {
+      // recien cortada la partida, un B del juego no debe cerrarla
+      if ((st.trigger & VPAD_BUTTON_B) && xc_ahora_ms() - sUi.cortadoDesde > 3000) {
          WHBLogPrint("cancelado por el usuario");
          xc_dejar();
       }
@@ -1637,7 +1878,9 @@ static void botones(void)
          botones_opciones(&st, d, ahora, tocado, tx, ty);
       } else if (sUi.teclado) {
          botones_teclado(&st, d, tocado, tx, ty);
-      } else if (sUi.vista == VISTA_CONSOLAS && sInfo.numConsolas > 0) {
+      } else if (sUi.elegir) {
+         botones_elegir(&st, d, tocado, tx, ty);
+      } else if (sUi.vista == VISTA_CONSOLAS) {
          botones_consolas(&st, d, tocado, tx, ty);
       } else {
          botones_lista(&st, d, ahora, tocado, tx, ty);
@@ -1654,8 +1897,7 @@ static void botones(void)
       } else if (st.trigger & VPAD_BUTTON_X) {
          if (ahora < sUi.cerrarHasta) {
             sUi.cerrarHasta = 0;
-            sUi.avisoHasta = 0;
-            sUi.sel = sUi.fila = 0;
+            volver_al_inicio();
             xc_cerrar_sesion();
          } else {
             sUi.cerrarHasta = ahora + 3000;
@@ -1844,6 +2086,7 @@ static int idioma_de_la_consola(void)
 int main(int argc, char **argv)
 {
    WHBProcInit();
+   sHomeMenu = OSIsHomeButtonMenuEnabled();
    // Iniciar el sistema de sonido calla el sonido de carga de la Wii U, que si no se repite sin fin (tambien ya
    // dentro del juego). A 48 kHz porque el audio de xCloud (Opus) viene a 48 kHz.
    AXInitParams audio = {.renderer = AX_INIT_RENDERER_48KHZ, .pipeline = AX_INIT_PIPELINE_SINGLE};
@@ -1881,32 +2124,43 @@ int main(int argc, char **argv)
    act_iniciar();
    act_buscar(); // sin avisar: solo si hay una nueva se le dice al usuario (ver botones)
    stream_iniciar();
+   stream_poner_calidad(ajustes_calidad());
    if (xc_iniciar() != 0) {
       WHBLogPrint("no se pudo crear el hilo de red");
    }
    if (gpuOk && caratulas_iniciar() != 0) {
       WHBLogPrint("no se pudo crear el hilo de las caratulas");
    }
+   sUi.elegir = 1;
+   sUi.eleccion = VISTA_CONSOLAS;
    xc_conectar();
 
    int ultimoEstado = -1;
+   uint32_t ultimasListas = 0;
    while (WHBProcIsRunning()) {
+      recordar_elegido();
       xc_info(&sInfo);
+      if (sInfo.versionListas != ultimasListas) {
+         ultimasListas = sInfo.versionListas;
+         lista_nueva();
+      }
       if ((int)sInfo.estado != ultimoEstado) {
          if (sInfo.estado == XC_PREPARANDO && ultimoEstado != XC_JUGANDO) {
             sVideo.reiniciar = 1; // (abajo, solo con la app al frente)
+         }
+         if (sInfo.estado == XC_PREPARANDO && ultimoEstado == XC_JUGANDO) {
+            sUi.cortadoDesde = xc_ahora_ms();
          }
          if (sInfo.estado == XC_JUGANDO) {
             sUi.jugandoDesde = xc_ahora_ms();
             sUi.salirDesde = 0;
          }
-         if (sInfo.estado == XC_LISTO) {
-            lista_nueva();
-         } else {
+         if (sInfo.estado != XC_LISTO) {
             sUi.teclado = sUi.opciones = 0;
          }
          ultimoEstado = (int)sInfo.estado;
       }
+      home_como_xbox(sInfo.estado == XC_JUGANDO && sVideo.cuadro != NULL);
       // las caratulas solo se bajan en la lista (durante la partida la conexion es para el video)
       caratulas_pausar(sInfo.estado == XC_PREPARANDO || sInfo.estado == XC_JUGANDO);
       if (!sFrente) {
@@ -1943,6 +2197,7 @@ int main(int argc, char **argv)
 
    // Cerrar desde el menu HOME o al apagar: WHBProcIsRunning ya llamo a ProcUIShutdown y la app tiene que terminar
    // sola. Nada aqui puede esperar sin limite (la consola se quedaria en "cargando" para siempre).
+   home_como_xbox(0);
    salida_empezar();
    salida("cerrando (estado %d, memoria de la red %s)", (int)sInfo.estado, plat_wiiu_memoria_red_estado());
    vibracion_parar();
@@ -1964,7 +2219,8 @@ int main(int argc, char **argv)
    } else {
       salida("decodificador ya cerrado");
    }
-   if (redOk && carOk) {
+   ActEstado act = act_estado();
+   if (redOk && carOk && act != ACT_BUSCANDO && act != ACT_DESCARGANDO) {
       red_terminar(); // con un hilo todavia usandola no se toca
       salida("red cerrada");
    }
