@@ -5,10 +5,12 @@
 #include "red.h"
 #include "version.h"
 
+#include <coreinit/dynload.h>
 #include <coreinit/mutex.h>
 #include <coreinit/thread.h>
 #include <whb/log.h>
 
+#include <errno.h>
 #include <malloc.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -171,6 +173,34 @@ static int donde_esta(char *d, size_t n)
    return -1;
 }
 
+// Aroma tiene montado (y abierto) el .wuhb que se esta ejecutando, y asi la SD no deja renombrarlo.
+// Se le pide que lo suelte, igual que hace Aroma Updater. GreenU ya esta en memoria y no usa /vol/content.
+static void soltar_paquete(void)
+{
+   OSDynLoad_Module mod = NULL;
+   int32_t (*desmontar)(void) = NULL;
+   OSDynLoad_Error e = OSDynLoad_Acquire("homebrew_rpx_loader", &mod);
+   if (e != OS_DYNLOAD_OK) {
+      WHBLogPrintf("actualizador: sin RPXLoader (%d)", (int)e);
+      return;
+   }
+   e = OSDynLoad_FindExport(mod, OS_DYNLOAD_EXPORT_FUNC, "RL_UnmountCurrentRunningBundle", (void **)&desmontar);
+   if (e == OS_DYNLOAD_OK && desmontar) {
+      WHBLogPrintf("actualizador: paquete soltado (%d)", (int)desmontar());
+   } else {
+      WHBLogPrintf("actualizador: RPXLoader no sabe soltar el paquete (%d)", (int)e);
+   }
+   OSDynLoad_Release(mod);
+}
+
+// paso 1: apartar la vieja; paso 2: poner la nueva
+static void fallar_reemplazo(int paso, int err)
+{
+   char m[160];
+   snprintf(m, sizeof(m), "%s (%d, errno %d)", T("No se pudo reemplazar greenu.wuhb"), paso, err);
+   fallar(m);
+}
+
 static void instalar(void)
 {
    char url[300];
@@ -219,14 +249,16 @@ static void instalar(void)
    // se guarda la vieja antes de poner la nueva, por si algo falla a la mitad
    char vieja[200];
    snprintf(vieja, sizeof(vieja), "%s.vieja", destino);
+   soltar_paquete();
    remove(vieja);
    if (rename(destino, vieja) != 0) {
-      fallar(T("No se pudo reemplazar greenu.wuhb"));
+      fallar_reemplazo(1, errno);
       return;
    }
    if (rename(SD_NUEVA, destino) != 0) {
+      int err = errno;
       rename(vieja, destino);
-      fallar(T("No se pudo reemplazar greenu.wuhb"));
+      fallar_reemplazo(2, err);
       return;
    }
    remove(vieja);
