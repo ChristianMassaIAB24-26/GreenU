@@ -11,6 +11,8 @@ logs the size of every decoded picture, the frame rate and the bit rate. Nothing
   python xcloud_restest.py test --title ID --preset 480min   (plus 480low/480auto; see PRESETS)
   python xcloud_restest.py test --title ID --preset 720 --seconds 60 --h264 xcloud.h264
       (also saves the H.264 video as received, from the first keyframe on, for the Wii U player)
+  python xcloud_restest.py consoles                  # the account's own Xbox consoles (remote play)
+  python xcloud_restest.py test --home --preset 480  # the same test with your own Xbox (it is woken up if asleep)
 
 Needs: pip install aiortc (brings PyAV, which decodes the H.264).
 The sign-in token is kept in %LOCALAPPDATA%\\wup-greenu\\xcloud_token.json (outside the project).
@@ -145,7 +147,9 @@ def passport(rt):
     return t["access_token"]
 
 
-def gssv_login():
+def gssv_login(home=False):
+    """home: the remote play offering (your own Xbox) instead of the cloud one"""
+    offer = "xhome" if home else "xgpuweb"
     access, rt = refresh()
     xh = {"x-xbl-contract-version": "1"}
     st, u = http("POST", "https://user.auth.xboxlive.com/user/authenticate",
@@ -156,8 +160,8 @@ def gssv_login():
                  {"Properties": {"SandboxId": "RETAIL", "UserTokens": [u["Token"]]},
                   "RelyingParty": "http://gssv.xboxlive.com/", "TokenType": "JWT"}, xh)
     need(st, x, "XSTS (si falla con 401: la cuenta no tiene perfil de Xbox)")
-    st, g = http("POST", "https://xgpuweb.gssv-play-prod.xboxlive.com/v2/login/user",
-                 {"token": x["Token"], "offeringId": "xgpuweb"}, {"x-gssv-client": "XboxComBrowser"})
+    st, g = http("POST", f"https://{offer}.gssv-play-prod.xboxlive.com/v2/login/user",
+                 {"token": x["Token"], "offeringId": offer}, {"x-gssv-client": "XboxComBrowser"})
     need(st, g, "GSSV login")
     regions = g.get("offeringSettings", {}).get("regions", [])
     reg = next((r for r in regions if r.get("isDefault")), None)
@@ -268,6 +272,26 @@ def cmd_titles(a):
         print(f"  {t:<14} {'ok ' if e else 'no '} {pr:<22} {n}")
     print(f"[titles] {len(rows)} de {len(res)} (ok = la cuenta puede jugarlo)")
     titles_report(js, res, names, failed)
+
+
+# ---------------------------------------------------------------- consoles (remote play)
+
+def home_servers(gs, host):
+    st, js = http("GET", host + "/v6/servers/home", headers=gs_headers(gs, PRESETS["720"]))
+    need(st, js, "servers/home")
+    return (js or {}).get("results", [])
+
+
+def cmd_consoles(_):
+    gs, host, _ = gssv_login(home=True)
+    res = home_servers(gs, host)
+    for s in res:
+        print(f"  {s.get('deviceName')}  tipo={s.get('consoleType')}  estado={s.get('powerState')}")
+    print(f"[consoles] {len(res)} con las funciones remotas activadas")
+
+
+class NotReady(Exception):
+    """your own Xbox is still starting its streaming service: ask again (as GreenU does)"""
 
 
 # ---------------------------------------------------------------- SDP and ICE helpers
@@ -414,18 +438,27 @@ async def cmd_test_async(a, reuse=None, keep=False):
         p["alias"] = a.alias
     print(f"[test] preset {a.preset}: {p}")
 
-    gs, host, rt = reuse[1] if reuse else await asyncio.to_thread(gssv_login)
+    kind = "home" if a.home else "cloud"
+    gs, host, rt = reuse[1] if reuse else await asyncio.to_thread(gssv_login, a.home)
+    server = ""
+    if a.home and not reuse:
+        servers = await asyncio.to_thread(home_servers, gs, host)
+        servers = [s for s in servers if not a.console or a.console.lower() in (s.get("deviceName") or "").lower()]
+        if len(servers) != 1:
+            sys.exit(f"[ERROR] {len(servers)} consolas posibles: mira 'consoles' y elige una con --console NOMBRE")
+        server = servers[0]["serverId"]
+        print(f"[test] consola {servers[0].get('consoleType')}, estado {servers[0].get('powerState')}")
     H = gs_headers(gs, p)
 
     def call(method, path, body=None):
         return http(method, host + path, body, H)
 
     # leftover sessions from a crashed run hold the slot
-    st, act = await asyncio.to_thread(call, "GET", "/v5/sessions/cloud/active")
+    st, act = await asyncio.to_thread(call, "GET", f"/v5/sessions/{kind}/active")
     if reuse:
         print(f"[test] sesiones activas: {json.dumps(act)[:300]}")
         act = []   # never delete the one being reconnected to
-    elif keep and (act if isinstance(act, list) else (act or {}).get("results")):
+    elif (keep or a.home) and (act if isinstance(act, list) else (act or {}).get("results")):
         sys.exit("[ERROR] hay una sesión abierta (¿estás jugando?): ciérrala y vuelve a probar")
     for s in (act if isinstance(act, list) else (act or {}).get("results", []) if isinstance(act, dict) else []):
         path = isinstance(s, dict) and (s.get("sessionPath") or s.get("path"))
@@ -433,16 +466,16 @@ async def cmd_test_async(a, reuse=None, keep=False):
             await asyncio.to_thread(call, "DELETE", "/" + path.lstrip("/"))
             print(f"[test] borrada sesión vieja {path}")
 
-    body = {"clientSessionId": "", "titleId": a.title, "systemUpdateGroup": "",
+    body = {"clientSessionId": "", "titleId": "" if a.home else a.title, "systemUpdateGroup": "",
             "settings": {"nanoVersion": "V3;WebrtcTransport.dll", "enableOptionalDataCollection": False,
                          "enableTextToSpeech": False, "highContrast": 0, "locale": LOCALE, "useIceConnection": False,
                          "timezoneOffsetMinutes": -360, "sdkType": "web", "osName": p["os"]},
-            "serverId": "", "fallbackRegionNames": []}
+            "serverId": server, "fallbackRegionNames": []}
     if reuse:
         sp = reuse[0]
     else:
-        st, js = await asyncio.to_thread(call, "POST", "/v5/sessions/cloud/play", body)
-        need(st, js, "cloud/play")
+        st, js = await asyncio.to_thread(call, "POST", f"/v5/sessions/{kind}/play", body)
+        need(st, js, f"{kind}/play")
         sp = "/" + js["sessionPath"].lstrip("/")
     print(f"[test] sesión {sp}")
 
@@ -457,6 +490,8 @@ async def cmd_test_async(a, reuse=None, keep=False):
             if reuse and not state:
                 sys.exit(f"[reconnect] la sesión ya no sirve: GET /state -> HTTP {st}: {str(s)[:600]}")
             if state in ("Failed", "Error"):
+                if a.home and any(e in json.dumps(s) for e in ("AgentCommandError", "WaitingForServerToRegister")):
+                    raise NotReady(json.dumps(s)[:300])
                 sys.exit(f"[ERROR] estado {state}: {json.dumps(s)[:600]}")
             if state == "ReadyToConnect" and not connected:
                 tok = await asyncio.to_thread(passport, rt)
@@ -553,6 +588,8 @@ async def cmd_test_async(a, reuse=None, keep=False):
 
         await pc.setLocalDescription(await pc.createOffer())   # aiortc gathers every candidate here
         offer = munge_offer(pc.localDescription.sdp, p)
+        if a.home:   # your own Xbox wants level 3.2 (as GreenU and green-nx do)
+            offer = offer.replace("profile-level-id=42e01f", "profile-level-id=42e020")
         if a.verbose:
             print("---- offer ----\n" + offer)
         cfg = {"chatConfiguration": {"bytesPerSample": 2, "expectedClipDurationMs": 20,
@@ -661,6 +698,16 @@ async def cmd_test_async(a, reuse=None, keep=False):
     return (sp, (gs, host, rt)) if kept else None
 
 
+async def cmd_home_async(a):
+    for i in range(12):
+        try:
+            return await cmd_test_async(a)
+        except NotReady as e:
+            print(f"[test] tu Xbox todavía no está lista (intento {i + 1}): {e}", flush=True)
+            await asyncio.sleep(6)
+    sys.exit("[ERROR] tu Xbox no estuvo lista")
+
+
 async def cmd_reconnect_async(a):
     """Does xCloud accept a second connection to the same session after the first one just goes silent?"""
     old = await cmd_test_async(a, keep=True)
@@ -684,8 +731,11 @@ def main():
     sub.add_parser("login")
     t = sub.add_parser("titles")
     t.add_argument("--buscar")
+    sub.add_parser("consoles")
     s = sub.add_parser("test")
-    s.add_argument("--title", required=True, help="titleId de 'titles'")
+    s.add_argument("--title", help="titleId de 'titles' (en la nube)")
+    s.add_argument("--home", action="store_true", help="probar con tu propia Xbox en vez de la nube")
+    s.add_argument("--console", help="con --home y varias consolas: parte del nombre")
     s.add_argument("--preset", default="480", choices=sorted(PRESETS))
     s.add_argument("--seconds", type=int, default=40, help="segundos de video a medir")
     s.add_argument("--png", help="carpeta para guardar un cuadro de cada tamaño")
@@ -701,6 +751,12 @@ def main():
         cmd_login(a)
     elif a.cmd == "titles":
         cmd_titles(a)
+    elif a.cmd == "consoles":
+        cmd_consoles(a)
+    elif a.home == bool(a.title) or (a.home and a.reconnect):
+        ap.error("usa --title ID (nube) o --home (tu Xbox, sin --reconnect)")
+    elif a.home:
+        asyncio.run(cmd_home_async(a))
     else:
         asyncio.run(cmd_reconnect_async(a) if a.reconnect else cmd_test_async(a))
 

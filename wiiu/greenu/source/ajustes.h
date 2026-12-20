@@ -29,3 +29,7 @@ int ajustes_poner_intercambio_xy(int v);
 // 1 = en la partida, tocar la pantalla del GamePad pulsa el boton Guia/Inicio de Xbox (en vez de mostrar los numeros).
 int ajustes_tactil_guia(void);
 int ajustes_poner_tactil_guia(int v);
+
+// 1 = en la partida se apaga la pantalla del GamePad (sigue siendo el mando; el juego se ve en la TV).
+int ajustes_apagar_gamepad(void);
+int ajustes_poner_apagar_gamepad(int v);

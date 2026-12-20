@@ -16,7 +16,7 @@
 static int sIdioma = -1;
 static int sRegion = RED_REGION_AUTOMATICA;
 static int sCalidad; // kbps; 0 = automatica
-static int sIntercambioAB, sIntercambioXY, sTactilGuia;
+static int sIntercambioAB, sIntercambioXY, sTactilGuia, sApagarGamepad;
 
 void ajustes_cargar(void)
 {
@@ -47,6 +47,8 @@ void ajustes_cargar(void)
          sIntercambioXY = atoi(v) != 0;
       } else if (strcmp(l, "tactil_guia") == 0) {
          sTactilGuia = atoi(v) != 0;
+      } else if (strcmp(l, "apagar_gamepad") == 0) {
+         sApagarGamepad = atoi(v) != 0;
       }
    }
    fclose(f);
@@ -84,6 +86,9 @@ static int guardar(void)
    }
    if (sTactilGuia) {
       fprintf(f, "tactil_guia=1\n");
+   }
+   if (sApagarGamepad) {
+      fprintf(f, "apagar_gamepad=1\n");
    }
    if (fclose(f) != 0) {
       WHBLogPrint("ajustes: no se pudo terminar de escribir ajustes.txt");
@@ -150,5 +155,16 @@ int ajustes_tactil_guia(void)
 int ajustes_poner_tactil_guia(int v)
 {
    sTactilGuia = v != 0;
+   return guardar();
+}
+
+int ajustes_apagar_gamepad(void)
+{
+   return sApagarGamepad;
+}
+
+int ajustes_poner_apagar_gamepad(int v)
+{
+   sApagarGamepad = v != 0;
    return guardar();
 }

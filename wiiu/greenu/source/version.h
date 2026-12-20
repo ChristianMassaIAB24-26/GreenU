@@ -1,3 +1,3 @@
-// Version de GreenU: la compara el actualizador con la ultima release de GitHub (tag "v1.1.4").
+// Version de GreenU: la compara el actualizador con la ultima release de GitHub (tag "v1.1.5").
 #pragma once
-#define VERSION "1.1.4"
+#define VERSION "1.1.5"

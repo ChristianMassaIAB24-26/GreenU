@@ -39,7 +39,7 @@ In the game list (GamePad or Pro Controller, same buttons):
 | Y | search |
 | B | clear the search |
 | L / R | switch between the Online Library and your consoles |
-| + | Options: language, region, quality, buttons, update GreenU, refresh the list, sign out |
+| + | Options: language, region, quality, buttons, GamePad screen, update GreenU, refresh the list, sign out |
 
 **Remote play from your own Xbox:** if the account has an Xbox with remote features turned on (Settings > Devices &
 connections > Remote features), choose **Consoles** (or press L / R in the library); A connects and plays whatever is open on it. The
@@ -52,8 +52,11 @@ While playing, the GamePad (and any Pro Controller) is an Xbox controller by pos
 View. **HOME is the Xbox button** while the game is on screen: the Wii U's HOME Menu opens again once you leave the
 game. **Hold − and + to leave the game.** Touch the GamePad screen to show the connection's numbers.
 
-**Xbox Guide button:** hold **L + R + ZL + ZR** at the same time (the game does not see those buttons while you do).
-In **Options (+)** you can also make a tap on the GamePad screen press it, and swap A/B and X/Y.
+**Xbox Guide button:** press **HOME**. In **Options (+)** you can also make a tap on the GamePad screen press it, and
+swap A/B and X/Y.
+
+**GamePad screen off:** **Options (+) > GamePad screen** turns it off while you play: the game is shown on the TV only
+and the GamePad still works as the controller. The screen comes back when you leave the game.
 
 **Updates:** GreenU checks the latest release on GitHub when it starts and tells you if there is a new one.
 **Options (+) > Update GreenU** downloads it and replaces `greenu.wuhb` on the SD card; open GreenU again afterwards.

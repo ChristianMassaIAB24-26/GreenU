@@ -158,14 +158,18 @@ static const struct
    {"No", {"No", "Não", "Non"}},
    {"Ver estadísticas", {"Show stats", "Ver estatísticas", "Afficher les stats"}},
    {"Botón Guía de Xbox", {"Xbox Guide button", "Botão Guide do Xbox", "Bouton Guide Xbox"}},
-   {"Con el botón Guía, tocar la pantalla del GamePad abre el menú de Xbox. También puedes mantener L + R + ZL + ZR a la "
-    "vez.",
-    {"With the Guide button, touching the GamePad screen opens the Xbox menu. You can also hold L + R + ZL + ZR at the "
-     "same time.",
-     "Com o botão Guide, tocar na tela do GamePad abre o menu do Xbox. Você também pode segurar L + R + ZL + ZR ao "
-     "mesmo tempo.",
-     "Avec le bouton Guide, toucher l'écran du GamePad ouvre le menu Xbox. Tu peux aussi maintenir L + R + ZL + ZR "
-     "en même temps."}},
+   {"Con el botón Guía, tocar la pantalla del GamePad abre el menú de Xbox, igual que HOME.",
+    {"With the Guide button, touching the GamePad screen opens the Xbox menu, just like HOME.",
+     "Com o botão Guide, tocar na tela do GamePad abre o menu do Xbox, assim como HOME.",
+     "Avec le bouton Guide, toucher l'écran du GamePad ouvre le menu Xbox, comme HOME."}},
+   {"Pantalla del GamePad", {"GamePad screen", "Tela do GamePad", "Écran du GamePad"}},
+   {"Apagada al jugar", {"Off while playing", "Desligada ao jogar", "Éteint en jeu"}},
+   {"Encendida", {"On", "Ligada", "Allumé"}},
+   {"Apagada, el juego solo se ve en la TV y el GamePad sigue siendo el mando. Se enciende al salir del juego.",
+    {"When off, the game is only shown on the TV and the GamePad still works as the controller. It turns back on when "
+     "you leave the game.",
+     "Desligada, o jogo só aparece na TV e o GamePad continua sendo o controle. Ela liga ao sair do jogo.",
+     "Éteint, le jeu ne s'affiche que sur la TV et le GamePad reste la manette. Il se rallume en quittant le jeu."}},
    {"Región: %s (vía %s)", {"Region: %s (via %s)", "Região: %s (via %s)", "Région : %s (via %s)"}},
    {"Automática", {"Automatic", "Automática", "Automatique"}},
    {"Estados Unidos", {"United States", "Estados Unidos", "États-Unis"}},

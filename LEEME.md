@@ -45,8 +45,11 @@ etc.; ZL/ZR son los gatillos). **HOME es el botón Xbox** mientras se ve el jueg
 abrirse al salir de la partida. Mantener **- y +** para salir del juego; tocar la pantalla del GamePad muestra los
 números de la conexión.
 
-**Botón Guía de Xbox:** mantén **L + R + ZL + ZR** a la vez (el juego no ve esos botones mientras tanto). En
-**Opciones (+)** también puedes hacer que tocar la pantalla del GamePad lo pulse, e intercambiar A/B y X/Y.
+**Botón Guía de Xbox:** pulsa **HOME**. En **Opciones (+)** también puedes hacer que tocar la pantalla del GamePad lo
+pulse, e intercambiar A/B y X/Y.
+
+**Apagar la pantalla del GamePad:** **Opciones (+) > Pantalla del GamePad** la apaga mientras juegas: el juego se ve solo
+en la TV y el GamePad sigue siendo el mando. Se enciende al salir del juego.
 
 **Actualizaciones:** GreenU mira la última release de GitHub al abrirse y te avisa si hay una nueva.
 **Opciones (+) > Actualizar GreenU** la descarga y reemplaza `greenu.wuhb` en la SD; después abre GreenU otra vez.

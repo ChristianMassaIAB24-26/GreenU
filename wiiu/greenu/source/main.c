@@ -97,14 +97,15 @@ enum
    OPC_AB,
    OPC_XY,
    OPC_TACTIL,
+   OPC_PANTALLA,
    OPC_APP,
    OPC_ACTUALIZAR,
    OPC_CERRAR,
    NUM_OPCIONES
 };
 #define OPC_Y    176.0f // primera fila del panel de opciones
-#define OPC_PASO 44.0f
-#define OPC_ALTO 40.0f
+#define OPC_PASO 40.0f
+#define OPC_ALTO 36.0f
 
 // Limites de calidad que se pueden elegir (kbps; 0 = automatica)
 static const int CALIDADES[] = {0, 6000, 4000, 3000, 2000};
@@ -891,48 +892,53 @@ static void pantalla_opciones(void)
       uint32_t color = elegida ? BLANCO : CLARO;
       switch (i) {
       case OPC_IDIOMA: {
-         texto(336, y + 6, 26, color, T("Idioma"));
+         texto(336, y + 4, 26, color, T("Idioma"));
          char l[64];
          snprintf(l, sizeof(l), "<   %s   >", idioma_nombre(idioma_actual()));
-         texto_derecha(950, y + 6, 26, elegida ? VERDE : GRIS, l);
+         texto_derecha(950, y + 4, 26, elegida ? VERDE : GRIS, l);
          break;
       }
       case OPC_REGION: {
-         texto(336, y + 6, 26, color, T("Región"));
+         texto(336, y + 4, 26, color, T("Región"));
          char l[80];
          snprintf(l, sizeof(l), "<   %s   >", T(red_region_nombre(red_region())));
          int otra = red_region() != RED_REGION_AUTOMATICA;
-         texto_derecha(950, y + 6, 26, otra ? AMARILLO : elegida ? VERDE : GRIS, l);
+         texto_derecha(950, y + 4, 26, otra ? AMARILLO : elegida ? VERDE : GRIS, l);
          break;
       }
       case OPC_CALIDAD: {
-         texto(336, y + 6, 26, color, T("Calidad"));
+         texto(336, y + 4, 26, color, T("Calidad"));
          char l[80];
          if (ajustes_calidad()) {
             snprintf(l, sizeof(l), "<   %d Mbps   >", ajustes_calidad() / 1000);
          } else {
             snprintf(l, sizeof(l), "<   %s   >", T("Automática"));
          }
-         texto_derecha(950, y + 6, 26, elegida ? VERDE : GRIS, l);
+         texto_derecha(950, y + 4, 26, elegida ? VERDE : GRIS, l);
          break;
       }
       case OPC_AB:
-         texto(336, y + 6, 26, color, T("Intercambiar A y B"));
-         texto_derecha(950, y + 6, 26, ajustes_intercambio_ab() ? AMARILLO : elegida ? VERDE : GRIS,
+         texto(336, y + 4, 26, color, T("Intercambiar A y B"));
+         texto_derecha(950, y + 4, 26, ajustes_intercambio_ab() ? AMARILLO : elegida ? VERDE : GRIS,
                        ajustes_intercambio_ab() ? T("Sí") : T("No"));
          break;
       case OPC_XY:
-         texto(336, y + 6, 26, color, T("Intercambiar X e Y"));
-         texto_derecha(950, y + 6, 26, ajustes_intercambio_xy() ? AMARILLO : elegida ? VERDE : GRIS,
+         texto(336, y + 4, 26, color, T("Intercambiar X e Y"));
+         texto_derecha(950, y + 4, 26, ajustes_intercambio_xy() ? AMARILLO : elegida ? VERDE : GRIS,
                        ajustes_intercambio_xy() ? T("Sí") : T("No"));
          break;
       case OPC_TACTIL:
-         texto(336, y + 6, 26, color, T("Tocar la pantalla"));
-         texto_derecha(950, y + 6, 26, ajustes_tactil_guia() ? AMARILLO : elegida ? VERDE : GRIS,
+         texto(336, y + 4, 26, color, T("Tocar la pantalla"));
+         texto_derecha(950, y + 4, 26, ajustes_tactil_guia() ? AMARILLO : elegida ? VERDE : GRIS,
                        ajustes_tactil_guia() ? T("Botón Guía de Xbox") : T("Ver estadísticas"));
          break;
+      case OPC_PANTALLA:
+         texto(336, y + 4, 26, color, T("Pantalla del GamePad"));
+         texto_derecha(950, y + 4, 26, ajustes_apagar_gamepad() ? AMARILLO : elegida ? VERDE : GRIS,
+                       ajustes_apagar_gamepad() ? T("Apagada al jugar") : T("Encendida"));
+         break;
       case OPC_APP: {
-         texto(336, y + 6, 26, color, T("Actualizar GreenU"));
+         texto(336, y + 4, 26, color, T("Actualizar GreenU"));
          char l[96], v[24], e[160];
          ActEstado est = act_estado();
          act_version(v, sizeof(v));
@@ -965,14 +971,14 @@ static void pantalla_opciones(void)
             snprintf(l, sizeof(l), "%s", T("Buscar actualización"));
             break;
          }
-         texto_derecha(950, y + 6, 26, c, l);
+         texto_derecha(950, y + 4, 26, c, l);
          break;
       }
       case OPC_ACTUALIZAR:
-         texto(336, y + 6, 26, color, T("Actualizar la lista de juegos"));
+         texto(336, y + 4, 26, color, T("Actualizar la lista de juegos"));
          break;
       case OPC_CERRAR:
-         texto(336, y + 6, 26, xc_ahora_ms() < sUi.cerrarHasta ? ROJO : color, T("Cerrar sesión"));
+         texto(336, y + 4, 26, xc_ahora_ms() < sUi.cerrarHasta ? ROJO : color, T("Cerrar sesión"));
          break;
       }
    }
@@ -982,8 +988,11 @@ static void pantalla_opciones(void)
                       "como si fuera de ese país. Úsala bajo tu propio riesgo."));
    } else if (sUi.opcion == OPC_TACTIL) {
       texto_parrafo(316, OPC_Y + NUM_OPCIONES * OPC_PASO + 6, 648, 20, GRIS,
-                    T("Con el botón Guía, tocar la pantalla del GamePad abre el menú de Xbox. También puedes "
-                      "mantener L + R + ZL + ZR a la vez."));
+                    T("Con el botón Guía, tocar la pantalla del GamePad abre el menú de Xbox, igual que HOME."));
+   } else if (sUi.opcion == OPC_PANTALLA) {
+      texto_parrafo(316, OPC_Y + NUM_OPCIONES * OPC_PASO + 6, 648, 20, GRIS,
+                    T("Apagada, el juego solo se ve en la TV y el GamePad sigue siendo el mando. Se enciende al salir "
+                      "del juego."));
    } else if (sUi.opcion == OPC_APP) {
       char e[160];
       act_error(e, sizeof(e));
@@ -1381,14 +1390,7 @@ static void botones_juego(const VPADStatus *st, uint64_t ahora)
    if (ajustes_intercambio_xy()) {
       m.botones = intercambiar(m.botones, XP_X, XP_Y);
    }
-   // Guia (el boton de Xbox del centro): L + R + ZL + ZR a la vez (ningun juego usa esa combinacion; L3 + R3 si:
-   // GTA lo usa), o tocar la pantalla si se eligio asi. Mientras dura, el juego no ve esos botones.
-   const uint32_t HOMBROS = VPAD_BUTTON_L | VPAD_BUTTON_R | VPAD_BUTTON_ZL | VPAD_BUTTON_ZR;
-   if ((st->hold & HOMBROS) == HOMBROS) {
-      m.botones &= (uint16_t)~(XP_LB | XP_RB);
-      m.lt = m.rt = 0;
-      m.botones |= XP_NEXUS;
-   }
+   // Guia (el boton de Xbox del centro): ademas de HOME, tocar la pantalla si se eligio asi
    if (sUi.guiaHasta > ahora) {
       m.botones |= XP_NEXUS;
    }
@@ -1586,6 +1588,9 @@ static void elegir_opcion(uint64_t ahora)
    case OPC_TACTIL:
       ajustes_poner_tactil_guia(!ajustes_tactil_guia());
       break;
+   case OPC_PANTALLA:
+      ajustes_poner_apagar_gamepad(!ajustes_apagar_gamepad());
+      break;
    case OPC_APP:
       if (act_estado() == ACT_HAY) {
          act_instalar();
@@ -1631,7 +1636,8 @@ static void botones_opciones(const VPADStatus *st, int d, uint64_t ahora, int to
    if (sUi.opcion == OPC_CALIDAD && (d & (DIR_IZQ | DIR_DER))) {
       cambiar_calidad((d & DIR_IZQ) ? -1 : 1);
    }
-   if ((d & (DIR_IZQ | DIR_DER)) && (sUi.opcion == OPC_AB || sUi.opcion == OPC_XY || sUi.opcion == OPC_TACTIL)) {
+   if ((d & (DIR_IZQ | DIR_DER)) && (sUi.opcion == OPC_AB || sUi.opcion == OPC_XY || sUi.opcion == OPC_TACTIL
+                                     || sUi.opcion == OPC_PANTALLA)) {
       elegir_opcion(ahora);
    }
    if (tocado) {
@@ -2013,6 +2019,27 @@ static void __attribute__((format(printf, 1, 2))) salida(const char *fmt, ...)
    }
 }
 
+// Si se eligio en Opciones, con el video en marcha se apaga la pantalla del GamePad (VPAD_LCD_OFF: no vuelve sola al
+// pulsar un boton) y se enciende en todo lo demas. El resultado queda en salida.txt. Si falla (GamePad sin conexion) se reintenta
+// cada segundo; 'ya' = sin esperar, para cuando la app deja la pantalla o se cierra.
+static int sPadApagado;
+
+static void pantalla_gamepad(int apagar, int ya)
+{
+   static uint64_t fallo;
+   if (apagar == sPadApagado || (!ya && fallo && xc_ahora_ms() - fallo < 1000)) {
+      return;
+   }
+   int32_t r = VPADSetLcdMode(VPAD_CHAN_0, apagar ? VPAD_LCD_OFF : VPAD_LCD_ON);
+   if (r == 0) {
+      sPadApagado = apagar;
+   }
+   if (r == 0 || !fallo) {
+      salida("pantalla del GamePad: %s (%d)", apagar ? "apagar" : "encender", (int)r);
+   }
+   fallo = r == 0 ? 0 : xc_ahora_ms();
+}
+
 // El menu HOME deja a la app en segundo plano: el ciclo principal se detiene hasta que vuelva (o se cierre), asi
 // que aqui se apagan los motores, que si no seguirian vibrando. WHBProcIsRunning todavia deja pasar una vuelta del
 // ciclo despues de soltar la pantalla: en esa no se dibuja ni se decodifica (sin la pantalla, esperar a la GPU
@@ -2023,6 +2050,7 @@ static uint32_t al_fondo(void *ctx)
 {
    (void)ctx;
    sFrente = 0;
+   pantalla_gamepad(0, 1);
    vibracion_parar();
    mandos_pro_parar();
    salida("menu HOME (segundo plano)");
@@ -2167,6 +2195,7 @@ int main(int argc, char **argv)
          OSSleepTicks(OSMillisecondsToTicks(16)); // en el menu HOME: nada de pantalla (ver al_fondo)
          continue;
       }
+      pantalla_gamepad(ajustes_apagar_gamepad() && sInfo.estado == XC_JUGANDO && sVideo.cuadro != NULL, 0);
       if (sVideo.reiniciar) {
          sVideo.reiniciar = 0;
          video_reiniciar();
@@ -2186,7 +2215,7 @@ int main(int argc, char **argv)
       gpu_cuadro_empezar();
       texto_cuadro();
       caratulas_cuadro();
-      for (int drc = 0; drc < 2; drc++) {
+      for (int drc = 0; drc < (sPadApagado ? 1 : 2); drc++) { // apagada no se dibuja
          gpu_pantalla_empezar(drc, FONDO);
          dibujar();
          gpu_pantalla_terminar(drc);
@@ -2199,6 +2228,7 @@ int main(int argc, char **argv)
    // sola. Nada aqui puede esperar sin limite (la consola se quedaria en "cargando" para siempre).
    home_como_xbox(0);
    salida_empezar();
+   pantalla_gamepad(0, 1);
    salida("cerrando (estado %d, memoria de la red %s)", (int)sInfo.estado, plat_wiiu_memoria_red_estado());
    vibracion_parar();
    mandos_pro_parar();
